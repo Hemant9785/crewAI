@@ -24,7 +24,7 @@ cd app
 npm install
 npm run build
 npm pack
-npm install -g .\crewai-0.1.0.tgz
+npm install -g .\crewai-0.4.2.tgz
 crewai --version
 ```
 
