@@ -45,6 +45,18 @@ export function App({ backend, store, runner, folder, holder, engineOptions }: A
     else startNew(e);
   }
 
+  /** Go back to the join or create screen. Membership of the current team is kept. */
+  async function switchTeam() {
+    setPhase('loading');
+    // Stop first, so nothing from the old team is answered or written after the switch.
+    await engine?.stop();
+    if (holder) holder.engine = undefined;
+    store.switchAwayFromTeam();
+    setEngine(null);
+    setSession(null);
+    setPhase('onboarding');
+  }
+
   function startNew(e: Engine | null = engine) {
     if (!e) return;
     // Start from the service's clock: event times are server times.
@@ -119,8 +131,10 @@ export function App({ backend, store, runner, folder, holder, engineOptions }: A
         backend={backend}
         folder={folder}
         agents={agents}
+        pastTeams={store.settings().pastTeams}
+        onForget={(teamId) => store.forgetPastTeam(teamId)}
         onDone={(team, displayName) => {
-          store.saveSettings({ displayName, teamId: team.id, teamName: team.name });
+          store.useTeam(team.id, team.name, displayName);
           void begin(team);
         }}
       />
@@ -130,5 +144,5 @@ export function App({ backend, store, runner, folder, holder, engineOptions }: A
   if (phase === 'resume') {
     return <Resume engine={engine} sessions={sessions} folder={folder} onPick={resume} onNew={() => startNew()} />;
   }
-  return <Chat key={session?.id} engine={engine} folder={folder} onQuit={exit} onNew={() => startNew()} />;
+  return <Chat key={session?.id} engine={engine} folder={folder} onQuit={exit} onNew={() => startNew()} onSwitchTeam={() => void switchTeam()} />;
 }

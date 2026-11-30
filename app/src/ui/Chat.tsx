@@ -19,8 +19,8 @@ const rank = (a: Attention) => (a.type === 'consent' ? 0 : a.compact ? 2 : 1);
 const LEFT_W = 32;
 
 export function Chat({
-  engine, folder, onQuit, onNew,
-}: { engine: Engine; folder: string; onQuit: () => void; onNew: () => void }) {
+  engine, folder, onQuit, onNew, onSwitchTeam,
+}: { engine: Engine; folder: string; onQuit: () => void; onNew: () => void; onSwitchTeam: () => void }) {
   const s = useEngine(engine);
   const size = useTerminalSize();
   const mode = layoutMode(size.columns);
@@ -126,6 +126,7 @@ export function Chat({
       if (out.keepDraft) setRestore((r) => ({ text, n: (r?.n ?? 0) + 1 }));
       if (out.action === 'quit') onQuit();
       else if (out.action === 'new') onNew();
+      else if (out.action === 'switch-team') onSwitchTeam();
       else if (out.action === 'threads') {
         setThreadsFor({});
         setView('threads');
@@ -134,7 +135,7 @@ export function Chat({
         else setView('tasks');
       }
     },
-    [engine, onQuit, onNew, wide],
+    [engine, onQuit, onNew, onSwitchTeam, wide],
   );
 
   if (view === 'threads') {

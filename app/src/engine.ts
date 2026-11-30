@@ -62,7 +62,7 @@ export interface EngineState {
 }
 
 /** `keepDraft` tells the UI to put the text back in the message box because nothing was sent. */
-export type Outcome = { action?: 'quit' | 'new' | 'tasks' | 'threads'; keepDraft?: boolean };
+export type Outcome = { action?: 'quit' | 'new' | 'tasks' | 'threads' | 'switch-team'; keepDraft?: boolean };
 
 export interface EngineDeps {
   backend: Backend;
@@ -688,6 +688,13 @@ export class Engine {
       }
       return {};
     }
+    if (sub === 'switch') {
+      if (target) {
+        this.sys('Type /team switch on its own. You pick the team on the next screen.');
+        return { keepDraft: true };
+      }
+      return { action: 'switch-team' };
+    }
     if (sub === 'leave') {
       await this.d.backend.leaveTeam(team.id);
       this.d.store.forgetTeam(team.id);
@@ -695,7 +702,7 @@ export class Engine {
       return { action: 'quit' };
     }
     if (sub) {
-      this.sys('Use /team, /team invite, /team leave, /team remove @name or /team promote @name.');
+      this.sys('Use /team, /invite, /team switch, /team leave, /team remove @name or /team promote @name.');
       return { keepDraft: true };
     }
     const now = this.now();
@@ -708,9 +715,9 @@ export class Engine {
       return ` ${dot} ${who.padEnd(18)} ${m.role.padEnd(8)} ${detail}`;
     });
     const hint = me.role === 'manager'
-      ? '\nType /team invite to add someone, /team remove @name to remove someone, /team promote @name to add a manager.'
+      ? '\nType /invite to add someone, /team remove @name to remove someone, /team promote @name to add a manager.'
       : '\nType /team leave to leave the team.';
-    this.sys(`${team.name} · ${this.s.members.length} people\n${lines.join('\n')}\nEveryone can assign tasks and ask questions. Only managers invite and remove people.${hint}`);
+    this.sys(`${team.name} · ${this.s.members.length} people\n${lines.join('\n')}\nEveryone can assign tasks and ask questions. Only managers invite and remove people.${hint}\nType /team switch to join or create another team without leaving this one.`);
     return {};
   }
 

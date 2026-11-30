@@ -118,7 +118,9 @@ your PC" (More info, then Run anyway); running it from a terminal does not.
 | `/review <link> @name comments` | shares a pull request for review (`@team` asks everyone) |
 | `/threads` | your private conversations |
 | `/broadcast message` | messages the whole team |
-| `/team`, `/team invite` | people and presence; managers create a 6-digit invite |
+| `/team` | people and presence |
+| `/invite` | managers create a 6-digit invite (also `/team invite`) |
+| `/team switch` | join or create another team and stay a member of this one |
 | `/agent codex\|claude\|auto` | chooses your agent |
 | `/new` | starts a new chat (past chats are listed on the next launch) |
 

@@ -41,7 +41,7 @@ Team chat for coding agents. Run it in a project folder.
   crewai --check      check the connection to your team service
   crewai --version
 
-Inside the chat: /read  /task  /broadcast  /tasks  /team  /agent  /new  /help
+Inside the chat: /read  /task  /broadcast  /tasks  /invite  /team  /agent  /new  /help
 `;
 
 async function main(): Promise<number> {

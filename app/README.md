@@ -46,7 +46,9 @@ extracted runtime files but keeps your identity, settings and chat history in `~
 | `/followup T-4 [@name] question` | ask about a task. Private: only you and the person you ask can see it (default: the other person on the task) |
 | `/review <link> @name comments` | share a pull request with your comments. Reviewers reply with Comment, Approve or Request changes. `@team` asks everyone |
 | `/threads` | your private conversations (follow-ups and reviews); `ctrl+o` opens a review's link in your browser, `ctrl+x` closes one you started |
-| `/team`, `/team invite` | people and presence; managers create a 6-digit invite |
+| `/team` | people and presence |
+| `/invite` | managers create a 6-digit invite (also `/team invite`) |
+| `/team switch` | go to the join or create screen and stay a member; "Back to <team>" returns on this device |
 | `/team remove @name`, `/team promote @name` | managers remove someone (not the owner) or make them a manager |
 | `/team leave` | leave the team (the owner cannot leave) |
 | `/agent codex|claude|auto` | choose your agent (auto-detected otherwise) |

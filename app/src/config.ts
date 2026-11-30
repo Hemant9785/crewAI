@@ -6,11 +6,20 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { AgentPref } from './types.js';
 
+/** A team this device switched away from while staying a member. */
+export interface PastTeam {
+  teamId: string;
+  teamName: string;
+  displayName: string;
+}
+
 export interface Settings {
   displayName: string;
   teamId: string;
   teamName: string;
   agent: AgentPref;
+  /** Newest first. Needed to get back: an invite code cannot add someone who is already a member. */
+  pastTeams: PastTeam[];
   /** Per team: uid -> time (local ms) until which that person's questions run without asking. */
   allowUntil: Record<string, Record<string, number>>;
   /** Per team: server time of the newest answer to my questions already shown in a chat. */
@@ -63,7 +72,9 @@ export interface SessionSummary {
   count: number;
 }
 
-const DEFAULTS: Settings = { displayName: '', teamId: '', teamName: '', agent: 'auto', allowUntil: {}, answersSeenAt: {}, threadsSeen: {} };
+const MAX_PAST_TEAMS = 8;
+
+const DEFAULTS: Settings = { displayName: '', teamId: '', teamName: '', agent: 'auto', pastTeams: [], allowUntil: {}, answersSeenAt: {}, threadsSeen: {} };
 
 function writeJson(path: string, data: unknown, mode?: number): void {
   const tmp = `${path}.${process.pid}.tmp`;
@@ -126,6 +137,27 @@ export class LocalStore {
     const s = this.settings();
     this.saveSettings({ allowUntil: { ...s.allowUntil, [teamId]: { ...(s.allowUntil[teamId] ?? {}), [uid]: now + ALLOW_MS } } });
   }
+  /** Set the current team aside without leaving it, so the next screen can join or create another. */
+  switchAwayFromTeam(): void {
+    const s = this.settings();
+    if (!s.teamId) return;
+    const current = { teamId: s.teamId, teamName: s.teamName, displayName: s.displayName };
+    this.saveSettings({
+      teamId: '', teamName: '',
+      pastTeams: [current, ...s.pastTeams.filter((t) => t.teamId !== s.teamId)].slice(0, MAX_PAST_TEAMS),
+    });
+  }
+
+  /** Make a team the current one (joined, created or returned to). */
+  useTeam(teamId: string, teamName: string, displayName: string): void {
+    const pastTeams = this.settings().pastTeams.filter((t) => t.teamId !== teamId);
+    this.saveSettings({ teamId, teamName, displayName, pastTeams });
+  }
+
+  forgetPastTeam(teamId: string): void {
+    this.saveSettings({ pastTeams: this.settings().pastTeams.filter((t) => t.teamId !== teamId) });
+  }
+
   /** Forget everything tied to a team (after leaving it). */
   forgetTeam(teamId: string): void {
     const s = this.settings();
@@ -133,7 +165,8 @@ export class LocalStore {
     const answersSeenAt = { ...s.answersSeenAt };
     delete allowUntil[teamId];
     delete answersSeenAt[teamId];
-    this.saveSettings({ allowUntil, answersSeenAt, ...(s.teamId === teamId ? { teamId: '', teamName: '' } : {}) });
+    const pastTeams = s.pastTeams.filter((t) => t.teamId !== teamId);
+    this.saveSettings({ allowUntil, answersSeenAt, pastTeams, ...(s.teamId === teamId ? { teamId: '', teamName: '' } : {}) });
   }
 
   /**

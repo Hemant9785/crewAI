@@ -14,7 +14,8 @@ export const COMMANDS: CommandInfo[] = [
   { name: 'followup', usage: '/followup T-4 [@name] question', desc: 'ask about a task, privately' },
   { name: 'review', usage: '/review <link> @name comments', desc: 'share a pull request for review' },
   { name: 'threads', usage: '/threads', desc: 'your private conversations' },
-  { name: 'team', usage: '/team [invite|leave]', desc: 'people, invites, leaving' },
+  { name: 'invite', usage: '/invite', desc: 'get a code to add someone (managers)' },
+  { name: 'team', usage: '/team [switch|leave]', desc: 'people, switching, leaving' },
   { name: 'agent', usage: '/agent [codex|claude|auto]', desc: 'switch your coding agent' },
   { name: 'new', usage: '/new', desc: 'start a new chat' },
   { name: 'help', usage: '/help', desc: 'show commands' },
@@ -100,6 +101,10 @@ export function parseInput(raw: string): Parsed {
       if (reviewers.length === 0) return { kind: 'error', message: 'Say who should review it: /review <link> @name your comments (or @team).' };
       return { kind: 'review', url: m[1]!, reviewers: [...new Set(reviewers)], text: (lead ? lead[2]! : '').trim() };
     }
+    case 'invite':
+      // Short for /team invite. The code is not tied to a person, so a name here would mislead.
+      if (rest) return { kind: 'error', message: 'Type /invite on its own, then share the code it shows.' };
+      return { kind: 'team', sub: 'invite', target: undefined };
     case 'team': {
       const [sub, ...more] = rest.split(/\s+/).filter(Boolean);
       const target = more.join(' ').replace(/^@/, '') || undefined;
