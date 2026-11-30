@@ -15,7 +15,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
 // CREWAI_BUILD_VERSION lets tests build an "older" binary to try the updater with.
 const buildVersion = process.env.CREWAI_BUILD_VERSION || pkg.version;
-const os = { win32: 'windows', darwin: 'macos', linux: 'linux' }[process.platform];
+const os = { win32: 'windows', linux: 'linux' }[process.platform];
 if (!os) throw new Error(`Unsupported platform ${process.platform}`);
 const arch = process.arch === 'arm64' ? 'arm64' : process.arch === 'x64' ? 'x64' : null;
 if (!arch) throw new Error(`Unsupported CPU ${process.arch}`);
@@ -93,12 +93,9 @@ writeFileSync(
 execFileSync(process.execPath, ['--experimental-sea-config', join(work, 'sea-config.json')], { stdio: 'inherit' });
 
 copyFileSync(process.execPath, target);
-if (process.platform === 'darwin') execFileSync('codesign', ['--remove-signature', target], { stdio: 'inherit' });
 const postject = join(root, 'node_modules', 'postject', 'dist', 'cli.js');
 const args = [postject, target, 'NODE_SEA_BLOB', join(work, 'sea-prep.blob'), '--sentinel-fuse', 'NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2'];
-if (process.platform === 'darwin') args.push('--macho-segment-name', 'NODE_SEA');
 execFileSync(process.execPath, args, { stdio: 'inherit' });
-if (process.platform === 'darwin') execFileSync('codesign', ['--sign', '-', target], { stdio: 'inherit' });
 if (process.platform !== 'win32') chmodSync(target, 0o755);
 
 // 3. Checksum next to the binary.

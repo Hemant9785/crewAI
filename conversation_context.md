@@ -1,6 +1,6 @@
 # crewAI conversation context and decisions
 
-Last updated: 2026-11-23. No secrets, keys or credentials are stored here.
+Last updated: 2026-11-30. No secrets, keys or credentials are stored here.
 
 ## Product (from the owner)
 
@@ -24,7 +24,7 @@ Last updated: 2026-11-23. No secrets, keys or credentials are stored here.
 | `/task @a @b text` | One separate task per assignee. Assignee marks started/done/help. Done also posts a broadcast. |
 | `/broadcast` | Message to the whole team. |
 | Agents | Codex and Claude Code, auto-detected on each laptop. Owner can switch; nothing breaks if the old one is gone. |
-| Platforms | Windows, Linux, macOS. |
+| Standalone binary releases | Windows x64 and Linux x64/arm64 only. macOS release binaries are not built. |
 | Sign-in | Both wanted: Google and name + invite code. See assumptions. |
 | History | Chats are saved per folder, with resume or start new (like `codex resume`). |
 | Invite approval | A manager-issued 6-digit code (10 min, single use) is the approval. |

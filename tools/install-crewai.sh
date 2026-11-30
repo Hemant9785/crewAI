@@ -1,5 +1,5 @@
 #!/bin/sh
-# Installs the crewai standalone binary on macOS and Linux.
+# Installs the crewai standalone binary on Linux. Windows uses install-crewai.ps1.
 #
 #   curl -fsSL https://raw.githubusercontent.com/Hemant9785/crewAI/main/tools/install-crewai.sh | sh
 #
@@ -8,7 +8,7 @@
 #   CREWAI_INSTALL_DIR  where to put crewai (default: ~/.local/bin)
 #   CREWAI_NO_PATH      set to 1 to leave your shell startup files unchanged
 #   CREWAI_BASE_URL     folder URL holding the binary and SHA256SUMS (testing or mirrors)
-#   CREWAI_OS, CREWAI_ARCH   override detection (testing): linux|macos, x64|arm64
+#   CREWAI_OS, CREWAI_ARCH   override detection (testing): linux, x64|arm64
 set -eu
 
 REPO="Hemant9785/crewAI"
@@ -24,10 +24,11 @@ os="${CREWAI_OS:-}"
 if [ -z "$os" ]; then
   case "$(uname -s)" in
     Linux) os="linux" ;;
-    Darwin) os="macos" ;;
-    *) fail "unsupported system $(uname -s). On Windows use the PowerShell installer." ;;
+    Darwin) fail "standalone binaries are built for Linux and Windows only; macOS is not a release target." ;;
+    *) fail "unsupported system $(uname -s). Standalone binaries are built for Linux and Windows only." ;;
   esac
 fi
+[ "$os" = "linux" ] || fail "unsupported target $os. Standalone binaries are built for Linux and Windows only."
 arch="${CREWAI_ARCH:-}"
 if [ -z "$arch" ]; then
   case "$(uname -m)" in
@@ -99,18 +100,13 @@ dir="${CREWAI_INSTALL_DIR:-$HOME/.local/bin}"
 mkdir -p "$dir" || fail "could not create $dir"
 chmod +x "$tmp/$file"
 mv -f "$tmp/$file" "$dir/crewai" || fail "could not write $dir/crewai. If crewai is running, close it and run this again."
-# A file downloaded with curl is not quarantined, but clear the flag if it is present.
-if [ "$os" = "macos" ]; then xattr -d com.apple.quarantine "$dir/crewai" 2>/dev/null || true; fi
-
 case ":$PATH:" in
   *":$dir:"*) on_path=1 ;;
   *) on_path=0 ;;
 esac
 if [ "$on_path" = 0 ] && [ "${CREWAI_NO_PATH:-0}" != "1" ]; then
   line="export PATH=\"$dir:\$PATH\""
-  # zsh (the macOS default) does not read ~/.profile, so create ~/.zshrc when zsh is in use.
   uses_zsh=0
-  if [ "$os" = "macos" ]; then uses_zsh=1; fi
   case "${SHELL:-}" in *zsh) uses_zsh=1 ;; esac
   for rc in "$HOME/.profile" "$HOME/.bashrc" "$HOME/.zshrc"; do
     # Touch files that exist, plus .profile (so there is always one) and .zshrc for zsh users.

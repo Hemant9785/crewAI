@@ -87,6 +87,7 @@ describe('private conversations on screen', () => {
     expect(m.frame()).toContain('Request changes');
     await m.type(KEY.tab); // Comment -> Approve
     for (const ch of 'Looks good to me') await m.type(ch);
+    await vi.waitFor(() => expect(m.frame()).toContain('Looks good to me'));
     await m.type(KEY.enter);
     await vi.waitFor(() => expect(mine(w.cloud, w.team.id, 'u-Hemant')[0]).toMatchObject({ lastVerdict: 'approved', lastText: 'Looks good to me' }));
     await vi.waitFor(() => expect(m.frame()).toContain('approved'));

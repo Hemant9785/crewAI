@@ -8,7 +8,7 @@ A team chat in your terminal. Ask a teammate's coding agent about their reposito
 away from their desk. Their code never leaves their laptop.
 
 [![Latest release](https://img.shields.io/github/v/release/Hemant9785/crewAI?label=release)](https://github.com/Hemant9785/crewAI/releases)
-![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux-informational)
+![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux-informational)
 
 [Website](https://team-chat-for-agents.vercel.app) · [Docs](https://team-chat-for-agents.vercel.app/docs) · [Releases](https://github.com/Hemant9785/crewAI/releases) · [Report a bug](https://github.com/Hemant9785/crewAI/issues)
 
@@ -36,7 +36,7 @@ backend's agent   It returns 200 with { "orders": [], "nextCursor": null }. See 
 - **Private follow-ups.** Ask about a task in a thread only you and the other person can read.
 - **Pull request reviews.** Share a PR link with comments. Reviewers reply Comment, Approve or Request
   changes. The link is never fetched and the diff is not reviewed for you.
-- **One file, three systems.** Windows, macOS and Linux. No Node.js needed. Updates itself.
+- **One file, two platforms.** Windows and Linux. No Node.js needed. Updates itself.
 - **Works with** Codex CLI and Claude Code.
 
 ## Quick start
@@ -56,7 +56,7 @@ The first run asks for your name, then **Join a team** (enter the 6-digit code f
 powershell -c "irm https://raw.githubusercontent.com/Hemant9785/crewAI/main/tools/install-crewai.ps1 | iex"
 ```
 
-**macOS and Linux**
+**Linux**
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/Hemant9785/crewAI/main/tools/install-crewai.sh | sh
@@ -65,8 +65,8 @@ curl -fsSL https://raw.githubusercontent.com/Hemant9785/crewAI/main/tools/instal
 The installer finds the newest release, downloads the right file for your system, checks its SHA-256
 checksum (and installs nothing if it does not match), puts `crewai` on your PATH and prints the version.
 It needs no admin rights: it installs to `%LOCALAPPDATA%\Programs\crewai` on Windows and
-`~/.local/bin` on macOS and Linux. Open a new terminal afterwards. To pin a version, set
-`CREWAI_VERSION=crewai-v0.4.1` first; to choose the folder, set `CREWAI_INSTALL_DIR`.
+`~/.local/bin` on Linux. Open a new terminal afterwards. To pin a version, set
+`CREWAI_VERSION=crewai-v0.4.2` first; to choose the folder, set `CREWAI_INSTALL_DIR`.
 
 <details>
 <summary><b>Manual install</b></summary>
@@ -77,8 +77,6 @@ Download the file for your system and `SHA256SUMS` from the
 | System | File |
 |---|---|
 | Windows 64-bit | `crewai-windows-x64.exe` |
-| macOS, Apple silicon (M1 or newer) | `crewai-macos-arm64` |
-| macOS, Intel | `crewai-macos-x64` |
 | Linux 64-bit | `crewai-linux-x64` |
 | Linux ARM64 | `crewai-linux-arm64` |
 
@@ -92,13 +90,12 @@ Move-Item -Force .\crewai-windows-x64.exe "$dir\crewai.exe"
 [Environment]::SetEnvironmentVariable("Path", [Environment]::GetEnvironmentVariable("Path", "User") + ";$dir", "User")
 ```
 
-macOS and Linux (replace the file name with yours):
+Linux (replace the file name with yours):
 
 ```sh
-shasum -a 256 crewai-macos-arm64        # compare with SHA256SUMS (Linux: sha256sum)
-chmod +x crewai-macos-arm64
-sudo mv crewai-macos-arm64 /usr/local/bin/crewai
-xattr -d com.apple.quarantine /usr/local/bin/crewai   # macOS only: allow a downloaded, unsigned file
+sha256sum crewai-linux-x64        # compare with its entry in SHA256SUMS
+chmod +x crewai-linux-x64
+sudo mv crewai-linux-x64 /usr/local/bin/crewai
 ```
 
 No `sudo`? Use `mkdir -p ~/.local/bin && mv crewai-linux-x64 ~/.local/bin/crewai` and make sure
@@ -174,8 +171,8 @@ app has to be running for their agent to answer.
 
 ## Status
 
-Early release (see the [latest release](https://github.com/Hemant9785/crewAI/releases)). Most testing so
-far has been on Windows; the macOS and Linux binaries are built by CI for every release and have had
+Early release (see the [latest release](https://github.com/Hemant9785/crewAI/releases)). Binary releases
+target Windows x64 and Linux x64/arm64. Most testing so far has been on Windows; Linux builds have had
 less real-world use. Binaries are not code-signed yet. Plain-text questions are independent: the agent
 does not remember earlier ones.
 
@@ -192,7 +189,7 @@ npm ci
 npm test                  # unit, engine and screen tests (in-memory team service)
 npm run emulators         # the same contract against the real Firestore rules (needs Java 11+)
 npm run build && node dist/cli.js --demo
-npm run build:binary      # standalone binary for your OS: app/release/crewai-<os>-<cpu>
+npm run build:binary      # standalone binary on Windows or Linux: app/release/crewai-<os>-<cpu>
 ```
 
 To use your own Firebase project, see [app/README.md](app/README.md#connect-your-own-firebase-project).
@@ -201,15 +198,15 @@ Release binaries embed the team service settings from the repository variables
 `CREWAI_FIREBASE_APP_ID`.
 
 Releasing: deploy any rules or index changes first (`npx firebase deploy --only firestore`), then push
-a tag such as `crewai-v0.4.1`. The [workflow](.github/workflows/crewai-release.yml) builds all five
-binaries and publishes them with `SHA256SUMS`. Working rules for contributors and agents are in
+a tag such as `crewai-v0.4.2`. The [workflow](.github/workflows/crewai-release.yml) builds three
+binaries (Windows x64, Linux x64 and Linux ARM64) and publishes them with `SHA256SUMS`. Working rules for contributors and agents are in
 [AGENTS.md](AGENTS.md).
 
 | Path | What it is |
 |---|---|
 | `app/` | the program: TypeScript, an Ink terminal UI, a Firebase backend, and the Firestore rules and indexes |
 | `tools/` | the one-line installers |
-| `.github/workflows/` | the release build for every platform |
+| `.github/workflows/` | the Windows and Linux release builds |
 | `docs/`, `reference_images/` | review notes and interface references |
 | `conversation_context.md`, `tasks.md` | product decisions and the work log |
 

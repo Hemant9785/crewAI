@@ -14,7 +14,7 @@ export const KEY = {
   enter: '\r', up: '\u001b[A', down: '\u001b[B', right: '\u001b[C', left: '\u001b[D',
   esc: '\u001b', tab: '\t', pgup: '\u001b[5~', pgdn: '\u001b[6~', ctrlU: '\u0015',
 };
-export const tick = (ms = 40) => new Promise((r) => setTimeout(r, ms));
+export const tick = (ms = 80) => new Promise((r) => setTimeout(r, ms));
 
 export const LONG =
   'Implement the submit button on the checkout page: disabled until the form is valid, shows a spinner while the request runs, ' +

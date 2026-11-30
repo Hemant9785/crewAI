@@ -33,6 +33,9 @@ is open), then `app/README.md`. The app lives in `app/`. Everything else in the 
   helpers in `src/testing/uiWorld.tsx`; compare text with line breaks and box edges removed when panels wrap.
 - Do not rewrite or delete a published tag. If a release build fails, fix it and release the next version.
 - Deploy rules and indexes before releasing anything that needs them.
+- Standalone binary releases target Windows x64 and Linux x64/arm64 only. Keep the release workflow, binary builder,
+  installers and platform documentation aligned with these targets; do not add macOS release builds unless the owner
+  changes this decision.
 
 ## Completion notes
 

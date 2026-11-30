@@ -27,10 +27,12 @@ describe('wide layout (split view)', () => {
     const w = await world(6);
     const m = await w.mount(140);
     await m.type('half a thought');
+    await vi.waitFor(() => expect(m.frame()).toContain('half a thought'));
     await m.type(KEY.tab); // a draft is in the box, so Tab is not taken
     expect(m.frame()).toContain('half a thought');
     expect(m.frame()).not.toContain('enter to open');
     await m.type('\u0015'); // ctrl+u clears
+    await vi.waitFor(() => expect(m.frame()).toContain('Ask your agent, or type / for commands'));
     await m.type(KEY.tab);
     await vi.waitFor(() => expect(m.frame()).toContain('enter to open'));
     await m.type(KEY.esc);

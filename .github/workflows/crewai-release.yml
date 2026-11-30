@@ -17,8 +17,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # linux x64, linux arm64, macOS Intel, macOS Apple silicon, Windows x64
-        os: [ubuntu-latest, ubuntu-24.04-arm, macos-15-intel, macos-latest, windows-latest]
+        # Linux x64, Linux arm64 and Windows x64. macOS binaries are not release targets.
+        os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest]
     defaults:
       run:
         working-directory: app
