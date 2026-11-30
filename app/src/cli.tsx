@@ -14,6 +14,7 @@ import { App } from './ui/App.js';
 import { withFrameWriter } from './ui/frameStream.js';
 import { formatCode } from './format.js';
 import { cleanupAfterUpdate, latestTag, realFetcher, runUpdate } from './update.js';
+import { uninstall } from './uninstall.js';
 
 /** Replaced at build time by scripts/build-binary.mjs for the standalone binaries. */
 declare const __CREWAI_VERSION__: string | undefined;
@@ -33,6 +34,7 @@ Team chat for coding agents. Run it in a project folder.
 
   crewai              open the chat
   crewai --update     update crewai to the latest release (also: crewai update)
+  crewai --uninstall  remove crewai (keeps your identity, settings and chat history)
   crewai update --dry-run   only check whether an update is available
   crewai doctor       show version, install location, agents, service and update status
   crewai --demo       try it with simulated teammates (no account needed)
@@ -60,6 +62,11 @@ async function main(): Promise<number> {
   }
 
   const first = args[0];
+  if (args.includes('--uninstall') || first === 'uninstall') {
+    const result = await uninstall();
+    (result.ok ? process.stdout : process.stderr).write(`${result.message}\n`);
+    return result.ok ? 0 : 1;
+  }
   if (args.includes('--update') || first === 'update') {
     const result = await runUpdate({
       current: version(),

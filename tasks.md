@@ -1,5 +1,8 @@
 # crewAI tasks (standalone app)
 
+- [x] **22. Add uninstall command.** `crewai --uninstall` removes the standalone executable or global npm install and extracted runtime cache, while preserving identity, settings and local chat history. Added help and README documentation. Typecheck passed. A disposable Windows binary smoke confirmed it removes the callable executable path and runtime cache while preserving identity/settings; Windows' detached cleanup of the renamed `.uninstall` file could not be verified because the sandbox stops the helper process. macOS/Linux uninstall was not run.
+- [ ] **23. Release 0.4.1 with uninstall support.** Version bumped and the Windows binary built locally; `--version`, `--help` and embedded Firebase config smoke checks passed. Push `main` and tag `crewai-v0.4.1` to trigger the five-platform workflow. Record the workflow and release result here.
+
 Ordered by dependency. Decisions and assumptions: [conversation_context.md](conversation_context.md). The earlier Herdr-based prototype and its planning documents were removed on 2026-11-23 (see task 13); they remain in git history.
 
 - [x] **1. Inspect and preserve context.** Inspected folder, instructions and references; saved decisions, reference images and this checklist.

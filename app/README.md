@@ -30,6 +30,9 @@ crewai --version
 
 Then run `crewai` in any project folder. (Publishing to npm is not set up; the package is marked private.)
 
+Uninstall the standalone binary or global npm installation with `crewai --uninstall`. This removes the
+extracted runtime files but keeps your identity, settings and chat history in `~/.crewai` (or `CREWAI_HOME`).
+
 ## Commands in the chat
 
 | Input | What it does |

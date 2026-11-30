@@ -66,7 +66,7 @@ The installer finds the newest release, downloads the right file for your system
 checksum (and installs nothing if it does not match), puts `crewai` on your PATH and prints the version.
 It needs no admin rights: it installs to `%LOCALAPPDATA%\Programs\crewai` on Windows and
 `~/.local/bin` on macOS and Linux. Open a new terminal afterwards. To pin a version, set
-`CREWAI_VERSION=crewai-v0.4.0` first; to choose the folder, set `CREWAI_INSTALL_DIR`.
+`CREWAI_VERSION=crewai-v0.4.1` first; to choose the folder, set `CREWAI_INSTALL_DIR`.
 
 <details>
 <summary><b>Manual install</b></summary>
@@ -131,8 +131,12 @@ The full command list, keys and layouts are in [app/README.md](app/README.md).
 
 ```sh
 crewai --update       # or: crewai update   (add --dry-run to only check)
+crewai --uninstall    # remove crewai; keeps your identity, settings and chat history
 crewai doctor         # version, install path, agents found, team service, update status
 ```
+
+Uninstall removes the standalone executable or global npm package and crewai's extracted runtime files.
+It keeps `~/.crewai` (or `CREWAI_HOME`) identity, settings and chat history so reinstalling can resume where you left off.
 
 The updater checks the newest stable release, downloads the binary for your system, verifies it
 against `SHA256SUMS`, and checks that it reports the expected version before replacing the installed
