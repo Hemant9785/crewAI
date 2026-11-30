@@ -121,6 +121,7 @@ your PC" (More info, then Run anyway); running it from a terminal does not.
 | `/team` | people and presence |
 | `/invite` | managers create a 6-digit invite (also `/team invite`) |
 | `/team switch` | join or create another team and stay a member of this one |
+| `/leave` | leave the team; when the owner leaves, the team closes for everyone |
 | `/agent codex\|claude\|auto` | chooses your agent |
 | `/new` | starts a new chat (past chats are listed on the next launch) |
 

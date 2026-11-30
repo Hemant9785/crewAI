@@ -7,6 +7,7 @@ import { ago } from '../format.js';
 import { isOnline } from '../types.js';
 import { AttentionCard, type CardOption } from './Cards.js';
 import { Composer } from './Composer.js';
+import { LeaveConfirm } from './LeaveConfirm.js';
 import { buildFeed } from './feed.js';
 import { ConversationPanel, Panel, TasksPanel, TeamPanel } from './Panels.js';
 import { TaskView } from './TaskView.js';
@@ -19,15 +20,19 @@ const rank = (a: Attention) => (a.type === 'consent' ? 0 : a.compact ? 2 : 1);
 const LEFT_W = 32;
 
 export function Chat({
-  engine, folder, onQuit, onNew, onSwitchTeam,
-}: { engine: Engine; folder: string; onQuit: () => void; onNew: () => void; onSwitchTeam: () => void }) {
+  engine, folder, onQuit, onNew, onSwitchTeam, onLeft,
+}: {
+  engine: Engine; folder: string; onQuit: () => void; onNew: () => void; onSwitchTeam: () => void;
+  onLeft: (message: string) => void;
+}) {
   const s = useEngine(engine);
   const size = useTerminalSize();
   const mode = layoutMode(size.columns);
   const wide = mode === 'wide';
 
   const [history, setHistory] = useState<string[]>([]);
-  const [view, setView] = useState<'chat' | 'tasks' | 'threads'>('chat');
+  const [view, setView] = useState<'chat' | 'tasks' | 'threads' | 'leave'>('chat');
+  const [leaveBusy, setLeaveBusy] = useState(false);
   const [threadsFor, setThreadsFor] = useState<{ taskId?: string; id?: string }>({});
   const [focus, setFocus] = useState<'composer' | 'tasks'>('composer');
   const [filter, setFilter] = useState<TaskFilter>('mine');
@@ -127,6 +132,7 @@ export function Chat({
       if (out.action === 'quit') onQuit();
       else if (out.action === 'new') onNew();
       else if (out.action === 'switch-team') onSwitchTeam();
+      else if (out.action === 'confirm-leave') setView('leave');
       else if (out.action === 'threads') {
         setThreadsFor({});
         setView('threads');
@@ -137,6 +143,26 @@ export function Chat({
     },
     [engine, onQuit, onNew, onSwitchTeam, wide],
   );
+
+  if (view === 'leave') {
+    if (leaveBusy) return <Text color="yellow">◌ Leaving…</Text>;
+    return (
+      <LeaveConfirm
+        team={s.team?.name ?? ''}
+        owner={engine.isOwner()}
+        others={Math.max(0, s.members.length - 1)}
+        onCancel={() => setView('chat')}
+        onConfirm={() => {
+          setLeaveBusy(true);
+          void engine.leave().then((message) => {
+            if (message) return onLeft(message);
+            setLeaveBusy(false);
+            setView('chat');
+          });
+        }}
+      />
+    );
+  }
 
   if (view === 'threads') {
     return (

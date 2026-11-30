@@ -52,8 +52,15 @@ export interface Backend {
   getTeam(teamId: string): Promise<Team | null>;
   /** Manager only. Removes someone (not the team owner) and frees their name. */
   removeMember(teamId: string, uid: string): Promise<void>;
-  /** Leave the team yourself. The owner cannot leave. */
+  /** Leave the team yourself. The owner cannot leave; they close it instead. */
   leaveTeam(teamId: string): Promise<void>;
+  /**
+   * Owner only, and permanent. Afterwards nobody can read or write the team's data or join it. Members can
+   * still read the team record, so they learn it is closed. Stored records are not erased.
+   */
+  closeTeam(teamId: string): Promise<void>;
+  /** The team record, for anyone with a membership, including after the team is closed. */
+  subscribeTeam(teamId: string, cb: (team: Team) => void): Unsubscribe;
   /** Manager only. Makes a member a manager. */
   promoteMember(teamId: string, uid: string): Promise<void>;
 

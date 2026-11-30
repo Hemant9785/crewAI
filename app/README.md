@@ -50,7 +50,7 @@ extracted runtime files but keeps your identity, settings and chat history in `~
 | `/invite` | managers create a 6-digit invite (also `/team invite`) |
 | `/team switch` | go to the join or create screen and stay a member; "Back to <team>" returns on this device |
 | `/team remove @name`, `/team promote @name` | managers remove someone (not the owner) or make them a manager |
-| `/team leave` | leave the team (the owner cannot leave) |
+| `/leave` | leave the team, after a confirmation (also `/team leave`). When the owner leaves, the team closes for everyone: no member can open its data again, and the others see that it is no longer active. Records are locked, not erased from the server |
 | `/agent codex|claude|auto` | choose your agent (auto-detected otherwise) |
 | `/new` | start a new chat (past chats are listed on the next launch) |
 

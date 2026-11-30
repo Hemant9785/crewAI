@@ -215,6 +215,46 @@ export function runContract(label: string, make: () => Promise<Harness> | Harnes
       await h.done?.();
     });
 
+    it('lets only the owner close a team, and then nobody can use or join it', async () => {
+      const { team, join, boss, h } = await setup();
+      const ann = await join('Ann');
+      const bob = await join('Bob');
+      await boss.promoteMember(team.id, ann.uid); // even another manager cannot close it
+      await boss.sendBroadcast(team.id, 'before closing');
+      const [task] = await boss.createTasks(team.id, [{ assigneeUid: bob.uid, assigneeName: 'Bob', text: 'one' }]);
+      const spare = await boss.createInvite(team.id);
+      const outsider = await h.user();
+      expect(await code(ann.closeTeam(team.id))).toBe('permission-denied');
+      expect(await code(bob.closeTeam(team.id))).toBe('permission-denied');
+      expect(await code(outsider.closeTeam(team.id))).toBe('permission-denied');
+
+      // A member who is watching hears about it.
+      bob.onError = () => {};
+      const heard = first<import('../types.js').Team>((cb) => bob.subscribeTeam(team.id, cb), (t) => t.closedAt !== undefined);
+      await boss.closeTeam(team.id);
+      expect((await heard).name).toBe('Acme');
+
+      // So does one who looks later, the owner included. Strangers still see nothing.
+      expect((await ann.getTeam(team.id))?.closedAt).toBeDefined();
+      expect((await boss.getTeam(team.id))?.closedAt).toBeDefined();
+      expect(await code(outsider.getTeam(team.id))).toBe('permission-denied');
+
+      for (const who of [boss, ann, bob]) {
+        who.onError = () => {};
+        expect(await code(who.sendBroadcast(team.id, 'still here?'))).toBe('permission-denied');
+      }
+      // Ann never loaded any of it. (The author's app may still hold its own copy; the rules tests ask the server.)
+      await noData<Broadcast>((cb) => ann.subscribeBroadcasts(team.id, cb));
+      await noData<Task>((cb) => ann.subscribeTasks(team.id, cb));
+      expect(await code(boss.createInvite(team.id))).toBe('permission-denied');
+      expect(await code(boss.updateTask(team.id, task!.id, { status: 'done' }))).toBe('permission-denied');
+      expect(await code(bob.createRequest(team.id, { targetUid: ann.uid, targetName: 'Ann', question: 'q' }))).toBe('permission-denied');
+      expect(await code(outsider.joinTeam(spare.code, 'Late'))).not.toBe('ok');
+      // Closing is final.
+      expect(await code(boss.closeTeam(team.id))).toBe('permission-denied');
+      await h.done?.();
+    });
+
     it('creates tasks for several people all-or-nothing', async () => {
       const { team, join, boss, h } = await setup();
       const ann = await join('Ann');

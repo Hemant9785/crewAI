@@ -119,6 +119,12 @@ const toRequest = (d: QueryDocumentSnapshot | DocumentSnapshot, now: number): Re
 
 const lower = (n: string) => n.toLowerCase();
 
+const toTeam = (d: DocumentSnapshot, now: number): Team => {
+  const x = d.data(SNAP) as DocumentData;
+  const team: Team = { id: d.id, name: x.name, ownerUid: x.ownerUid, createdAt: toMs(x.createdAt, now) };
+  return 'closedAt' in x ? { ...team, closedAt: toMs(x.closedAt, now) } : team;
+};
+
 const toThread = (d: QueryDocumentSnapshot | DocumentSnapshot, now: number): Thread => {
   const x = d.data(SNAP) as DocumentData;
   return {
@@ -289,10 +295,28 @@ export class FirebaseBackend implements Backend {
   async getTeam(teamId: string): Promise<Team | null> {
     return guard(async () => {
       const t = await getDoc(this.teamRef(teamId));
-      if (!t.exists()) return null;
-      const x = t.data() as DocumentData;
-      return { id: t.id, name: x.name, ownerUid: x.ownerUid, createdAt: toMs(x.createdAt, this.serverNow()) };
+      return t.exists() ? toTeam(t, this.serverNow()) : null;
     });
+  }
+
+  async closeTeam(teamId: string): Promise<void> {
+    return guard(() => updateDoc(this.teamRef(teamId), { closedAt: serverTimestamp() })).catch((e: unknown) => {
+      if (e instanceof BackendError && e.code === 'permission-denied') {
+        throw new BackendError('permission-denied', 'Only the team owner can close the team.');
+      }
+      throw e;
+    });
+  }
+
+  subscribeTeam(teamId: string, cb: (t: Team) => void): Unsubscribe {
+    return onSnapshot(
+      this.teamRef(teamId),
+      (snap) => {
+        // A write the service has not accepted yet could still be refused, so wait for its answer.
+        if (snap.exists() && !snap.metadata.hasPendingWrites) cb(toTeam(snap, this.serverNow()));
+      },
+      (e) => this.onError?.(mapError(e)),
+    );
   }
 
   private async dropMember(teamId: string, uid: string): Promise<void> {
@@ -306,7 +330,7 @@ export class FirebaseBackend implements Backend {
   }
 
   async removeMember(teamId: string, uid: string): Promise<void> {
-    if (uid === this.uid) throw new BackendError('invalid', 'Use /team leave to leave the team yourself.');
+    if (uid === this.uid) throw new BackendError('invalid', 'Use /leave to leave the team yourself.');
     return guard(() => this.dropMember(teamId, uid)).catch((e: unknown) => {
       if (e instanceof BackendError && e.code === 'permission-denied') {
         throw new BackendError('permission-denied', 'Only a manager can remove people, and the team owner cannot be removed.');

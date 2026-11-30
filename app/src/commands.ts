@@ -15,11 +15,12 @@ export const COMMANDS: CommandInfo[] = [
   { name: 'review', usage: '/review <link> @name comments', desc: 'share a pull request for review' },
   { name: 'threads', usage: '/threads', desc: 'your private conversations' },
   { name: 'invite', usage: '/invite', desc: 'get a code to add someone (managers)' },
-  { name: 'team', usage: '/team [switch|leave]', desc: 'people, switching, leaving' },
+  { name: 'team', usage: '/team [switch]', desc: 'people and switching teams' },
+  { name: 'leave', usage: '/leave', desc: 'leave this team (the owner closes it)' },
   { name: 'agent', usage: '/agent [codex|claude|auto]', desc: 'switch your coding agent' },
   { name: 'new', usage: '/new', desc: 'start a new chat' },
   { name: 'help', usage: '/help', desc: 'show commands' },
-  { name: 'quit', usage: '/quit', desc: 'leave crewai' },
+  { name: 'quit', usage: '/quit', desc: 'close crewai' },
 ];
 
 export type Parsed =
@@ -105,6 +106,9 @@ export function parseInput(raw: string): Parsed {
       // Short for /team invite. The code is not tied to a person, so a name here would mislead.
       if (rest) return { kind: 'error', message: 'Type /invite on its own, then share the code it shows.' };
       return { kind: 'team', sub: 'invite', target: undefined };
+    case 'leave':
+      if (rest) return { kind: 'error', message: 'Type /leave on its own. It leaves the team you are in.' };
+      return { kind: 'team', sub: 'leave', target: undefined };
     case 'team': {
       const [sub, ...more] = rest.split(/\s+/).filter(Boolean);
       const target = more.join(' ').replace(/^@/, '') || undefined;

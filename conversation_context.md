@@ -69,3 +69,8 @@ All website and marketing decisions, use cases, brand constraints, asset plans, 
 - Created a new project `crewai-team-chat` (new, dedicated; none of the owner's five existing projects are touched) and a web app. `app/.firebaserc` points at it. The public web config is saved in the owner's `~/.crewai/.env`, not in the repository.
 - Assumption: Firestore location `asia-south1` (Mumbai); it cannot be changed after creation.
 - Done: Firestore API enabled and the (default) database created through the CLI login; rules deployed; Email/Password enabled by the owner in the console (enabling it by API would require billing). `--check` and the live contract tests pass.
+
+## Leaving and closing a team (2026-11-30)
+
+- `/leave` always asks first. For the owner it closes the team for everyone, permanently.
+- Assumption: "delete the team's data" is delivered as a permanent lock, because deleting other people's private threads and questions would require giving the owner access to them. The confirmation says records are not erased.

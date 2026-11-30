@@ -23,6 +23,7 @@ export interface AppProps {
 type Phase = 'loading' | 'offline' | 'onboarding' | 'resume' | 'chat';
 
 const RETRY_MS = 5000;
+const closedNotice = (team: string) => `${team} is no longer active. Its owner closed it.`;
 
 export function App({ backend, store, runner, folder, holder, engineOptions }: AppProps) {
   const { exit } = useApp();
@@ -33,6 +34,8 @@ export function App({ backend, store, runner, folder, holder, engineOptions }: A
   const [agents, setAgents] = useState<AgentName[]>([]);
   const started = useRef(false);
   const [offlineMsg, setOfflineMsg] = useState('');
+  /** Why the team screen is showing, for example after leaving. */
+  const [notice, setNotice] = useState('');
 
   async function begin(team: Team) {
     const e = new Engine({ backend, store, runner, folder, ...engineOptions });
@@ -45,17 +48,33 @@ export function App({ backend, store, runner, folder, holder, engineOptions }: A
     else startNew(e);
   }
 
-  /** Go back to the join or create screen. Membership of the current team is kept. */
-  async function switchTeam() {
+  /** Go back to the join or create screen. `settle` updates what this device remembers. */
+  async function toTeamScreen(settle: () => void, message = '') {
     setPhase('loading');
-    // Stop first, so nothing from the old team is answered or written after the switch.
+    // Stop first, so nothing from the old team is answered or written afterwards.
     await engine?.stop();
     if (holder) holder.engine = undefined;
-    store.switchAwayFromTeam();
+    settle();
+    setNotice(message);
     setEngine(null);
     setSession(null);
     setPhase('onboarding');
   }
+
+  // The owner may close the team while it is open here.
+  useEffect(() => {
+    if (!engine) return;
+    let done = false;
+    const check = () => {
+      const { inactive, team } = engine.state;
+      if (done || !inactive || !team) return;
+      done = true;
+      void toTeamScreen(() => store.forgetTeam(team.id), closedNotice(team.name));
+    };
+    const un = engine.subscribe(check);
+    check();
+    return un;
+  }, [engine]);
 
   function startNew(e: Engine | null = engine) {
     if (!e) return;
@@ -84,7 +103,10 @@ export function App({ backend, store, runner, folder, holder, engineOptions }: A
       if (saved.teamId) {
         try {
           const team = await backend.getTeam(saved.teamId);
-          if (team) return await begin(team);
+          if (team?.closedAt !== undefined) {
+            store.forgetTeam(team.id);
+            setNotice(closedNotice(team.name));
+          } else if (team) return await begin(team);
         } catch (e) {
           // Offline or the service is down: keep the saved team and try again, never re-onboard.
           if (!(e instanceof BackendError) || e.code === 'unavailable') {
@@ -132,8 +154,10 @@ export function App({ backend, store, runner, folder, holder, engineOptions }: A
         folder={folder}
         agents={agents}
         pastTeams={store.settings().pastTeams}
+        notice={notice}
         onForget={(teamId) => store.forgetPastTeam(teamId)}
         onDone={(team, displayName) => {
+          setNotice('');
           store.useTeam(team.id, team.name, displayName);
           void begin(team);
         }}
@@ -144,5 +168,9 @@ export function App({ backend, store, runner, folder, holder, engineOptions }: A
   if (phase === 'resume') {
     return <Resume engine={engine} sessions={sessions} folder={folder} onPick={resume} onNew={() => startNew()} />;
   }
-  return <Chat key={session?.id} engine={engine} folder={folder} onQuit={exit} onNew={() => startNew()} onSwitchTeam={() => void switchTeam()} />;
+  return (
+    <Chat key={session?.id} engine={engine} folder={folder} onQuit={exit} onNew={() => startNew()} onSwitchTeam={() => void toTeamScreen(() => store.switchAwayFromTeam())}
+      onLeft={(message) => void toTeamScreen(() => {}, message)}
+    />
+  );
 }

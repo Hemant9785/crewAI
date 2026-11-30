@@ -15,7 +15,10 @@ service cloud.firestore {
     function ticketPath(uid) { return /databases/$(database)/documents/joinTickets/$(uid); }
     function threadPath(teamId, id) { return /databases/$(database)/documents/teams/$(teamId)/threads/$(id); }
 
-    function isMember(teamId) { return signedIn() && exists(memberPath(teamId, request.auth.uid)); }
+    function hasMembership(teamId) { return signedIn() && exists(memberPath(teamId, request.auth.uid)); }
+    // A team its owner closed is locked: no access for anyone, and no way to reopen it.
+    function isOpen(teamId) { return !('closedAt' in get(teamPath(teamId)).data); }
+    function isMember(teamId) { return hasMembership(teamId) && isOpen(teamId); }
     function me(teamId) { return get(memberPath(teamId, request.auth.uid)).data; }
     function isManager(teamId) { return isMember(teamId) && me(teamId).role == 'manager'; }
     function okText(v, max) { return v is string && v.size() > 0 && v.size() <= max; }
@@ -80,7 +83,8 @@ service cloud.firestore {
     }
 
     match /teams/{teamId} {
-      allow get: if isMember(teamId);
+      // Members can still read the record of a closed team, which is how they learn it closed.
+      allow get: if hasMembership(teamId);
       allow create: if signedIn()
         && request.resource.data.keys().hasOnly(['name', 'ownerUid', 'createdAt', 'taskSeq'])
         && request.resource.data.ownerUid == request.auth.uid
@@ -92,6 +96,11 @@ service cloud.firestore {
         && changed(['taskSeq'])
         && request.resource.data.taskSeq > resource.data.taskSeq
         && request.resource.data.taskSeq <= resource.data.taskSeq + 8;
+      // Only the owner closes a team, once.
+      allow update: if isMember(teamId)
+        && resource.data.ownerUid == request.auth.uid
+        && changed(['closedAt'])
+        && serverTime(request.resource.data.closedAt);
 
       // Reserved display names (lower case). Only written together with the matching membership.
       match /names/{n} {
@@ -126,6 +135,7 @@ service cloud.firestore {
               && getAfter(teamPath(teamId)).data.ownerUid == uid)
             ||
             (request.resource.data.role == 'member'
+              && isOpen(teamId)
               && inviteOk(teamId, request.resource.data.inviteCode))
           );
         allow update: if

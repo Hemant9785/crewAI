@@ -7,6 +7,8 @@ export interface Team {
   name: string;
   ownerUid: string;
   createdAt: number;
+  /** Set once the owner closes the team. A closed team never opens again. */
+  closedAt?: number;
 }
 
 export interface Member {

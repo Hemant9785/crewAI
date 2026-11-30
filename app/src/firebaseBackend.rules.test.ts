@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { collection, doc, getDoc, setDoc, updateDoc, type Firestore } from 'firebase/firestore';
+import { collection, deleteField, doc, getDoc, getDocsFromServer, query, serverTimestamp, setDoc, updateDoc, where, type Firestore } from 'firebase/firestore';
 import { afterAll, describe, expect, it } from 'vitest';
 import type { Backend, BackendError } from './backend.js';
 import { FirebaseBackend } from './firebaseBackend.js';
@@ -53,6 +53,33 @@ describe('firestore rules: invites, names and server times', () => {
   };
   const db = (b: Backend) => (b as unknown as { db: Firestore }).db;
   const denied = (p: Promise<unknown>) => p.then(() => 'ok', (e: { code?: string }) => (String(e.code).includes('permission-denied') ? 'denied' : String(e.code)));
+
+  it('refuses every server read and raw write once a team is closed', async () => {
+    const boss = await connect();
+    const team = await boss.createTeam('Acme', 'Boss');
+    const ann = await connect();
+    await ann.joinTeam((await boss.createInvite(team.id)).code, 'Ann');
+    await boss.sendBroadcast(team.id, 'secret');
+    await boss.createTasks(team.id, [{ assigneeUid: ann.uid, assigneeName: 'Ann', text: 'one' }]);
+    await boss.createThread(team.id, { kind: 'followup', title: 't', participants: [{ uid: ann.uid, name: 'Ann' }], text: 'hi' });
+    await boss.createRequest(team.id, { targetUid: ann.uid, targetName: 'Ann', question: 'q' });
+    const teamDoc = (b: Backend) => doc(db(b), 'teams', team.id);
+    // Not a member action, not a made-up time, not another field alongside it.
+    expect(await denied(updateDoc(teamDoc(ann), { closedAt: serverTimestamp() }))).toBe('denied');
+    expect(await denied(updateDoc(teamDoc(boss), { closedAt: 1 }))).toBe('denied');
+    expect(await denied(updateDoc(teamDoc(boss), { closedAt: serverTimestamp(), ownerUid: ann.uid }))).toBe('denied');
+    await boss.closeTeam(team.id);
+    for (const who of [boss, ann]) {
+      for (const name of ['members', 'names', 'broadcasts', 'tasks']) {
+        expect(await denied(getDocsFromServer(collection(db(who), 'teams', team.id, name))), name).toBe('denied');
+      }
+      for (const [name, field] of [['threads', 'participants'], ['requests', 'askerUid']] as const) {
+        const mine = field === 'participants' ? where(field, 'array-contains', who.uid) : where(field, '==', who.uid);
+        expect(await denied(getDocsFromServer(query(collection(db(who), 'teams', team.id, name), mine))), name).toBe('denied');
+      }
+      expect(await denied(updateDoc(teamDoc(who), { closedAt: deleteField() }))).toBe('denied');
+    }
+  });
 
   it('blocks reading an invite without a join ticket for that code', async () => {
     const boss = await connect();

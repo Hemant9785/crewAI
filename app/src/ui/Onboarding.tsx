@@ -11,12 +11,13 @@ import { shortPath } from './useEngine.js';
 type Step = 'name' | 'mode' | 'code' | 'teamName' | 'working';
 
 export function Onboarding({
-  backend, folder, agents, pastTeams, onForget, onDone,
+  backend, folder, agents, pastTeams, notice, onForget, onDone,
 }: {
   backend: Backend;
   folder: string;
   agents: AgentName[];
   pastTeams: PastTeam[];
+  notice?: string;
   onForget: (teamId: string) => void;
   onDone: (team: Team, displayName: string) => void;
 }) {
@@ -44,8 +45,8 @@ export function Onboarding({
     setError('');
     try {
       const team = await backend.getTeam(p.teamId);
-      if (team) return onDone(team, p.displayName);
-      drop(p, `${p.teamName} no longer exists.`);
+      if (team && team.closedAt === undefined) return onDone(team, p.displayName);
+      drop(p, team ? `${p.teamName} is no longer active. Its owner closed it.` : `${p.teamName} no longer exists.`);
     } catch (e) {
       if (e instanceof BackendError && (e.code === 'permission-denied' || e.code === 'not-found')) {
         drop(p, `You are no longer in ${p.teamName}. Ask a manager there for a new code.`);
@@ -71,8 +72,9 @@ export function Onboarding({
     <Box flexDirection="column" marginTop={1}>
       <Text>
         <Text bold>crewai</Text>
-        <Text dimColor>{past.length ? ' choose a team' : ' first run'}</Text>
+        <Text dimColor>{past.length ? ' choose a team' : notice ? ' join or create a team' : ' first run'}</Text>
       </Text>
+      {notice ? <Text color="yellow">{notice}</Text> : null}
       <Text>{past.length ? 'Go back to a team, or join or create another.' : 'Welcome. A few quick steps, about a minute.'}</Text>
       <Box flexDirection="column" marginY={1}>
         <Text>{mark(true, false)} 1  Sign in   <Text dimColor>this device</Text></Text>

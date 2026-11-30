@@ -374,7 +374,9 @@ describe('review fixes', () => {
     expect(await bob.backend.getTeam(boss.engine.state.team!.id).catch(() => 'denied')).toBe('denied');
     await ann.engine.submit('/team remove @boss');
     expect(boss.engine.state.members).toHaveLength(2);
-    expect((await ann.engine.submit('/team leave')).action).toBe('quit');
+    expect((await ann.engine.submit('/team leave')).action).toBe('confirm-leave');
+    expect(boss.engine.state.members).toHaveLength(2); // nothing happens before the person confirms
+    expect(await ann.engine.leave()).toBe('You left Acme.');
     expect(ann.local.settings().teamId).toBe('');
     expect(boss.engine.state.members.map((m) => m.name)).toEqual(['Boss']);
   });

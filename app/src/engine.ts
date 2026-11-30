@@ -59,10 +59,12 @@ export interface EngineState {
   error: string;
   /** False when another crewai window on this laptop answers teammates' questions. */
   responder: boolean;
+  /** The owner closed this team while it was open here. */
+  inactive: boolean;
 }
 
 /** `keepDraft` tells the UI to put the text back in the message box because nothing was sent. */
-export type Outcome = { action?: 'quit' | 'new' | 'tasks' | 'threads' | 'switch-team'; keepDraft?: boolean };
+export type Outcome = { action?: 'quit' | 'new' | 'tasks' | 'threads' | 'switch-team' | 'confirm-leave'; keepDraft?: boolean };
 
 export interface EngineDeps {
   backend: Backend;
@@ -92,13 +94,14 @@ export class Engine {
   private lastDetect = 0;
   private counter = 0;
   private stopped = false;
+  private leaving = false;
   private readonly lockToken = randomBytes(8).toString('hex');
 
   constructor(private d: EngineDeps) {
     this.s = {
       ready: false, team: null, me: null, members: [], tasks: [], broadcasts: [], requests: [], threads: [], entries: [],
       agent: null, available: [], pref: d.store.settings().agent, attention: [], busy: '', now: this.now(), error: '',
-      responder: false,
+      responder: false, inactive: false,
     };
   }
 
@@ -145,6 +148,11 @@ export class Engine {
       this.ingest(raw);
     };
     this.unsubs.push(
+      b.subscribeTeam(team.id, (t) => {
+        if (t.closedAt === undefined || this.leaving) return;
+        this.stopped = true; // answer nothing more for a closed team
+        this.emit({ inactive: true, attention: [] });
+      }),
       b.subscribeMembers(team.id, upd('members')),
       b.subscribeBroadcasts(team.id, upd('broadcasts')),
       b.subscribeTasks(team.id, upd('tasks')),
@@ -507,7 +515,7 @@ export class Engine {
   async submit(raw: string): Promise<Outcome> {
     const p = parseInput(raw);
     const team = this.s.team;
-    if (!team || !this.s.me) return {};
+    if (!team || !this.s.me || this.s.inactive) return {};
     try {
       switch (p.kind) {
         case 'empty':
@@ -661,6 +669,29 @@ export class Engine {
     }
   }
 
+  /** The owner cannot leave a team behind: for them, leaving closes it for everyone. */
+  isOwner(): boolean {
+    return this.s.team?.ownerUid === this.d.backend.uid;
+  }
+
+  /** Call only after the person confirmed. Returns what to tell them, or null when it did not happen. */
+  async leave(): Promise<string | null> {
+    const team = this.s.team;
+    if (!team || this.s.inactive || this.leaving) return null;
+    const owner = this.isOwner();
+    this.leaving = true;
+    try {
+      if (owner) await this.d.backend.closeTeam(team.id);
+      else await this.d.backend.leaveTeam(team.id);
+    } catch (e) {
+      this.leaving = false;
+      this.sys(e instanceof BackendError ? e.message : 'Could not leave the team. Try again.');
+      return null;
+    }
+    this.d.store.forgetTeam(team.id);
+    return owner ? `You closed ${team.name}. It is no longer active for anyone.` : `You left ${team.name}.`;
+  }
+
   private async team(sub?: string, target?: string): Promise<Outcome> {
     const team = this.s.team!;
     const me = this.s.me!;
@@ -695,14 +726,10 @@ export class Engine {
       }
       return { action: 'switch-team' };
     }
-    if (sub === 'leave') {
-      await this.d.backend.leaveTeam(team.id);
-      this.d.store.forgetTeam(team.id);
-      this.sys(`You left ${team.name}. Run crewai again to join or create a team.`);
-      return { action: 'quit' };
-    }
+    // Leaving cannot be undone, so the screen asks first and then calls leave().
+    if (sub === 'leave') return { action: 'confirm-leave' };
     if (sub) {
-      this.sys('Use /team, /invite, /team switch, /team leave, /team remove @name or /team promote @name.');
+      this.sys('Use /team, /invite, /leave, /team switch, /team remove @name or /team promote @name.');
       return { keepDraft: true };
     }
     const now = this.now();
@@ -716,8 +743,8 @@ export class Engine {
     });
     const hint = me.role === 'manager'
       ? '\nType /invite to add someone, /team remove @name to remove someone, /team promote @name to add a manager.'
-      : '\nType /team leave to leave the team.';
-    this.sys(`${team.name} · ${this.s.members.length} people\n${lines.join('\n')}\nEveryone can assign tasks and ask questions. Only managers invite and remove people.${hint}\nType /team switch to join or create another team without leaving this one.`);
+      : '';
+    this.sys(`${team.name} · ${this.s.members.length} people\n${lines.join('\n')}\nEveryone can assign tasks and ask questions. Only managers invite and remove people.${hint}\nType /team switch to join or create another team without leaving this one.\n${this.isOwner() ? 'Type /leave to close this team for everyone.' : 'Type /leave to leave this team.'}`);
     return {};
   }
 

@@ -89,7 +89,16 @@ class MemoryBackend implements Backend {
   private requireMember(teamId: string): Member {
     const m = this.member(teamId);
     if (!m) throw new BackendError('permission-denied', 'You are not in this team.');
+    if (this.s.teams.get(teamId)?.closedAt !== undefined) {
+      throw new BackendError('permission-denied', 'This team is no longer active.');
+    }
     return m;
+  }
+  private teamView(teamId: string): Team | null {
+    const t = this.s.teams.get(teamId);
+    if (!t) return null;
+    const view: Team = { id: t.id, name: t.name, ownerUid: t.ownerUid, createdAt: t.createdAt };
+    return t.closedAt === undefined ? view : { ...view, closedAt: t.closedAt };
   }
   private nameTaken(teamId: string, name: string): boolean {
     return [...(this.s.members.get(teamId)?.values() ?? [])].some(
@@ -131,6 +140,7 @@ class MemoryBackend implements Backend {
     if (!inv) throw new BackendError('not-found', "That code isn't valid.");
     if (inv.used) throw new BackendError('conflict', 'That code was already used.');
     if (inv.expiresAt <= this.s.now()) throw new BackendError('expired', 'That code has expired. Ask for a new one.');
+    if (this.s.teams.get(inv.teamId)?.closedAt !== undefined) throw new BackendError('conflict', 'That team is no longer active.');
     if (this.member(inv.teamId)) throw new BackendError('conflict', "You're already in this team.");
     if (this.nameTaken(inv.teamId, me)) throw new BackendError('conflict', 'That name is taken in this team. Pick another.');
     inv.used = true;
@@ -144,9 +154,29 @@ class MemoryBackend implements Backend {
   }
 
   async getTeam(teamId: string): Promise<Team | null> {
+    if (!this.member(teamId)) throw new BackendError('permission-denied', 'You are not in this team.');
+    return this.teamView(teamId);
+  }
+
+  async closeTeam(teamId: string): Promise<void> {
     this.requireMember(teamId);
-    const t = this.s.teams.get(teamId);
-    return t ? { id: t.id, name: t.name, ownerUid: t.ownerUid, createdAt: t.createdAt } : null;
+    const t = this.s.teams.get(teamId)!;
+    if (t.ownerUid !== this.uid) throw new BackendError('permission-denied', 'Only the team owner can close the team.');
+    t.closedAt = this.s.now();
+    this.s.changed();
+  }
+
+  subscribeTeam(teamId: string, cb: (t: Team) => void): Unsubscribe {
+    let last = '';
+    const push = () => {
+      const v = this.member(teamId) ? this.teamView(teamId) : null;
+      const j = JSON.stringify(v);
+      if (!v || j === last) return;
+      last = j;
+      cb(v);
+    };
+    push();
+    return this.s.listen(push);
   }
 
   private drop(teamId: string, uid: string): void {
@@ -161,7 +191,7 @@ class MemoryBackend implements Backend {
 
   async removeMember(teamId: string, uid: string): Promise<void> {
     const me = this.requireMember(teamId);
-    if (uid === this.uid) throw new BackendError('invalid', 'Use /team leave to leave the team yourself.');
+    if (uid === this.uid) throw new BackendError('invalid', 'Use /leave to leave the team yourself.');
     if (me.role !== 'manager') throw new BackendError('permission-denied', 'Only a manager can remove people, and the team owner cannot be removed.');
     this.drop(teamId, uid);
   }
@@ -192,7 +222,7 @@ class MemoryBackend implements Backend {
   private sub<T>(teamId: string, read: () => T, cb: (v: T) => void): Unsubscribe {
     let last = '';
     const push = () => {
-      if (!this.member(teamId)) return;
+      if (!this.member(teamId) || this.s.teams.get(teamId)?.closedAt !== undefined) return;
       const v = read();
       const j = JSON.stringify(v);
       if (j === last) return;

@@ -77,5 +77,5 @@ export async function world(n: number, opts: { agents?: AgentName[] } = {}) {
     await tick(150);
     return { ui, type, frame, waitFor };
   };
-  return { boss, team, cloud, mount, holder };
+  return { boss, team, cloud, mount, holder, store };
 }
