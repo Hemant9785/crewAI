@@ -85,6 +85,59 @@ export const runVersion = (file: string): Promise<string> =>
     execFile(file, ['--version'], { timeout: 30_000, windowsHide: true }, (err, stdout) => (err ? reject(err) : resolve(String(stdout).trim())));
   });
 
+/** How long to wait before the second, third and fourth tries. */
+const RETRY_WAITS = [2_000, 5_000, 10_000];
+const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+class DownloadError extends Error {
+  /** `network` is false when the server answered with a refusal that trying again will not change. */
+  constructor(message: string, readonly network: boolean) {
+    super(message);
+  }
+}
+
+/** Node reports a dropped connection as just "terminated" or "fetch failed"; the reason is in `cause`. */
+export function errorReason(e: unknown): string {
+  if (!(e instanceof Error)) return String(e);
+  const cause = e.cause as { code?: string; message?: string } | undefined;
+  const detail = [...new Set([cause?.code, cause?.message].filter(Boolean))].join(': ');
+  return detail ? `${e.message} (${detail})` : e.message;
+}
+
+/** Downloads a whole file, trying again after a dropped connection or a busy server. */
+async function download(
+  fetcher: Fetcher,
+  url: string,
+  name: string,
+  o: { log: (line: string) => void; sleep: (ms: number) => Promise<void> },
+): Promise<Buffer> {
+  const attempts = RETRY_WAITS.length + 1;
+  for (let attempt = 1; ; attempt++) {
+    let reason: string;
+    try {
+      const r = await fetcher(url);
+      if (r.ok) return Buffer.from(await r.arrayBuffer());
+      reason = `HTTP ${r.status}`;
+      if (r.status < 500 && r.status !== 408 && r.status !== 429) {
+        throw new DownloadError(`Could not download ${name} (${reason}).`, false);
+      }
+    } catch (e) {
+      if (e instanceof DownloadError) throw e;
+      reason = errorReason(e);
+    }
+    if (attempt === attempts) {
+      throw new DownloadError(`Could not download ${name} after ${attempts} tries: ${reason}.`, true);
+    }
+    o.log(`Download of ${name} failed: ${reason}. Trying again (${attempt + 1} of ${attempts}) ...`);
+    await o.sleep(RETRY_WAITS[attempt - 1]!);
+  }
+}
+
+const installCommand = (platform: string): string => {
+  const raw = `https://raw.githubusercontent.com/${REPO}/main/tools/install-crewai`;
+  return platform === 'win32' ? `powershell -c "irm ${raw}.ps1 | iex"` : `curl -fsSL ${raw}.sh | sh`;
+};
+
 /** True when this process is the installed program, not node running the source. */
 export const isStandalone = (execPath: string): boolean => /^crewai(-.*)?(\.exe)?$/i.test(basename(execPath));
 
@@ -98,6 +151,8 @@ export interface UpdateOptions {
   dryRun?: boolean;
   verify?: (file: string) => Promise<string>;
   log?: (line: string) => void;
+  /** Pause between download attempts. Tests replace it. */
+  sleep?: (ms: number) => Promise<void>;
 }
 export interface UpdateResult {
   status: 'up-to-date' | 'available' | 'updated' | 'error';
@@ -149,13 +204,12 @@ export async function runUpdate(o: UpdateOptions): Promise<UpdateResult> {
   const old = `${execPath}.old`;
   try {
     log(`Downloading ${file} (${to}) ...`);
-    const bin = await fetcher(`${base}/${file}`);
-    if (!bin.ok) return fail(`Could not download ${file} (HTTP ${bin.status}).`);
-    const sums = await fetcher(`${base}/SHA256SUMS`);
-    if (!sums.ok) return fail(`Could not download SHA256SUMS (HTTP ${sums.status}).`);
-    const expected = checksumFor(await sums.text(), file);
+    const retry = { log, sleep: o.sleep ?? wait };
+    // The small file goes first, so the large download is read as soon as it starts.
+    const sums = await download(fetcher, `${base}/SHA256SUMS`, 'SHA256SUMS', retry);
+    const expected = checksumFor(sums.toString('utf8'), file);
     if (!expected) return fail(`SHA256SUMS has no entry for ${file}. Nothing was changed.`);
-    const data = Buffer.from(await bin.arrayBuffer());
+    const data = await download(fetcher, `${base}/${file}`, file, retry);
     const actual = createHash('sha256').update(data).digest('hex');
     if (actual !== expected) return fail(`The download does not match its checksum (expected ${expected}, got ${actual}). Nothing was changed.`);
     log('Checksum verified.');
@@ -190,6 +244,10 @@ export async function runUpdate(o: UpdateOptions): Promise<UpdateResult> {
     }
   } catch (e) {
     rmSync(staged, { force: true });
+    if (e instanceof DownloadError) {
+      const hint = e.network ? `\nYou can also update with the installer (close crewai first):\n  ${installCommand(platform)}` : '';
+      return fail(`${e.message} Nothing was changed.${hint}`);
+    }
     const code = (e as NodeJS.ErrnoException).code;
     if (code === 'EACCES' || code === 'EPERM') {
       return fail(`No permission to write ${execPath}. Run the update again as an administrator${platform === 'win32' ? '' : ' (sudo)'}, or reinstall with the installer.`);
