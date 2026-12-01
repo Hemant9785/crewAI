@@ -61,7 +61,7 @@ async function teammate(cloud: MemoryStore, team: Team, name: string, boss: Retu
 
 describe('onboarding and chat', () => {
   it('creates a team from first run, then answers a plain-text question from the local agent', async () => {
-    const cloud = new MemoryStore();
+    const cloud = new MemoryStore(Date.now, { unlimited: true });
     const m = await mount(cloud, 'u1');
     await m.waitFor('What should teammates call you?');
     await m.type('Sonu');
@@ -81,7 +81,7 @@ describe('onboarding and chat', () => {
   });
 
   it('rejects a bad name and a bad code inline', async () => {
-    const cloud = new MemoryStore();
+    const cloud = new MemoryStore(Date.now, { unlimited: true });
     const m = await mount(cloud, 'u1');
     await m.waitFor('What should teammates call you?');
     await m.type('has space');
@@ -101,7 +101,7 @@ describe('onboarding and chat', () => {
   });
 
   it('shows the command menu and the teammate picker, and keeps the draft', async () => {
-    const cloud = new MemoryStore();
+    const cloud = new MemoryStore(Date.now, { unlimited: true });
     const boss = cloud.backendFor('u-boss');
     const team = await boss.createTeam('Acme', 'Boss');
     await teammate(cloud, team, 'Hemant', boss);
@@ -123,7 +123,7 @@ describe('onboarding and chat', () => {
 
 describe('drafts', () => {
   it('puts a message back in the box when the teammate cannot be found', async () => {
-    const cloud = new MemoryStore();
+    const cloud = new MemoryStore(Date.now, { unlimited: true });
     const boss = cloud.backendFor('u-boss');
     const team = await boss.createTeam('Acme', 'Boss');
     const m = await mount(cloud, 'u-boss', { settings: { displayName: 'Boss', team } });
@@ -137,7 +137,7 @@ describe('drafts', () => {
 
 describe('questions between people', () => {
   it('shows the owner an approval card; Enter alone does nothing, an explicit choice allows it', async () => {
-    const cloud = new MemoryStore();
+    const cloud = new MemoryStore(Date.now, { unlimited: true });
     const boss = cloud.backendFor('u-boss');
     const team = await boss.createTeam('Acme', 'Boss');
     const hem = await mount(cloud, 'u-hem');
@@ -172,7 +172,7 @@ describe('questions between people', () => {
   });
 
   it('offers to wait or ask someone online when the teammate is away, and moves the question', async () => {
-    const cloud = new MemoryStore();
+    const cloud = new MemoryStore(Date.now, { unlimited: true });
     const boss = cloud.backendFor('u-boss');
     const team = await boss.createTeam('Acme', 'Boss');
     await teammate(cloud, team, 'Hemant', boss);

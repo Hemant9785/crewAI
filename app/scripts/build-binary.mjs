@@ -40,6 +40,8 @@ const fb = {
   apiKey: env.CREWAI_FIREBASE_API_KEY,
   authDomain: env.CREWAI_FIREBASE_AUTH_DOMAIN,
   appId: env.CREWAI_FIREBASE_APP_ID,
+  // The billing service for paid plans (public https address).
+  billingUrl: env.CREWAI_BILLING_URL || undefined,
 };
 const embedFirebase = Boolean(fb.projectId && fb.apiKey);
 if (!embedFirebase && env.CREWAI_REQUIRE_FIREBASE === '1') {

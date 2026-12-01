@@ -1,0 +1,10 @@
+node_modules/
+.vercel/
+.env
+.env.*
+!.env.example
+*.log
+
+# Firebase service-account keys: never commit
+service-account*.json
+*-firebase-adminsdk-*.json

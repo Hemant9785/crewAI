@@ -12,6 +12,7 @@ import { Responder, type ConsentChoice } from './engine/responder.js';
 import { TeamControl } from './engine/teamControl.js';
 import type { EngineDeps, EngineState, Outcome, RawData } from './engine/types.js';
 import { assignTasks, changeTask, OpsError } from './ops.js';
+import { runPlan } from './planOps.js';
 import { STATUS_WORD } from './present.js';
 import { HEARTBEAT_MS, type Team, type TaskStatus, type Thread, type ThreadMessage, type ThreadStatus, type Verdict } from './types.js';
 
@@ -211,6 +212,9 @@ export class Engine {
           return await this.teams.command(p.sub, p.target);
         case 'agent':
           await this.agents.command(p.name);
+          return {};
+        case 'plan':
+          this.c.sys((await runPlan(this.c.view(), team.name, p.req)).text);
           return {};
       }
     } catch (e) {

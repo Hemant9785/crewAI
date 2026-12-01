@@ -1,6 +1,8 @@
 import { randomBytes } from 'node:crypto';
-import { collection, deleteField, doc, getDoc, getDocsFromServer, query, serverTimestamp, setDoc, updateDoc, where, type Firestore } from 'firebase/firestore';
+import { collection, deleteDoc, deleteField, doc, getDoc, getDocsFromServer, increment, query, serverTimestamp, setDoc, updateDoc, where, writeBatch, type Firestore } from 'firebase/firestore';
+import { initializeTestEnvironment, type RulesTestEnvironment } from '@firebase/rules-unit-testing';
 import { afterAll, describe, expect, it } from 'vitest';
+import { usageMonth, type Billing } from './types.js';
 import type { Backend, BackendError } from './backend.js';
 import { FirebaseBackend } from './firebaseBackend.js';
 import { runContract } from './testing/contract.js';
@@ -9,11 +11,28 @@ import { runThreadContract } from './testing/threadContract.js';
 // Runs the shared backend contract against the real Firestore rules in the emulator.
 // Start with: npm run emulators
 const opened: Backend[] = [];
+let adminEnv: Promise<RulesTestEnvironment> | null = null;
 afterAll(async () => {
   await Promise.all(opened.map((b) => b.close()));
+  await (await adminEnv)?.cleanup();
 });
 
+/** Writes that only the billing service (Admin SDK) may make, with the rules switched off. */
+function asAdmin(fn: (db: ReturnType<ReturnType<RulesTestEnvironment['unauthenticatedContext']>['firestore']>) => Promise<unknown>): Promise<void> {
+  adminEnv ??= (() => {
+    const [host, port] = (process.env.CREWAI_FIRESTORE_EMULATOR ?? '127.0.0.1:8080').split(':');
+    return initializeTestEnvironment({ projectId: 'demo-crewai', firestore: { host: host!, port: Number(port) } });
+  })();
+  return adminEnv.then((env) => env.withSecurityRulesDisabled(async (ctx) => void (await fn(ctx.firestore()))));
+}
+const adminHooks = {
+  setBilling: (teamId: string, b: Billing | null) => asAdmin((db) => (b ? db.doc(`billing/${teamId}`).set(b) : db.doc(`billing/${teamId}`).delete())),
+  setUsage: (teamId: string, questions: number) =>
+    asAdmin((db) => db.doc(`teams/${teamId}/usage/${usageMonth(Date.now())}`).set({ questions, lastRequest: 'seed' })),
+};
+
 const emulatorHarness = () => ({
+  ...adminHooks,
   user: async () => {
     const b = await FirebaseBackend.connect(
       {
@@ -130,19 +149,26 @@ describe('firestore rules: invites, names and server times', () => {
       askerUid: boss.uid, askerName: 'Boss', targetUid: ann.uid, targetName: 'Ann', question: 'q', status: 'pending',
       answer: '', agent: '', error: '', movedFrom: [], createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
     };
-    // A question written the way 0.5 writes it (no follow-up fields) is still accepted.
+    // Every new question also counts toward the month (see the plan tests below).
+    const ask = (ref: ReturnType<typeof doc>, data: Record<string, unknown>) => {
+      const b = writeBatch(db(boss));
+      b.set(ref, data);
+      b.set(doc(db(boss), 'teams', team.id, 'usage', usageMonth(boss.serverNow())), { questions: increment(1), lastRequest: ref.id }, { merge: true });
+      return b.commit();
+    };
+    // A question without follow-up fields (as 0.5 wrote them) is still accepted.
     const old = doc(col);
-    expect(await denied(setDoc(old, base))).toBe('ok');
+    expect(await denied(ask(old, base))).toBe('ok');
     const p = await boss.createRequest(team.id, { targetUid: ann.uid, targetName: 'Ann', question: 'first' });
     // Not answered yet.
-    expect(await denied(setDoc(doc(col), { ...base, parentId: p.id, conversationId: p.id, turn: 2 }))).toBe('denied');
+    expect(await denied(ask(doc(col), { ...base, parentId: p.id, conversationId: p.id, turn: 2 }))).toBe('denied');
     await ann.respondRequest(team.id, p.id, { status: 'answered', answer: 'a' });
     // Wrong conversation, skipped turn, or posing as the first turn of an existing conversation.
-    expect(await denied(setDoc(doc(col), { ...base, parentId: p.id, conversationId: 'forged', turn: 2 }))).toBe('denied');
-    expect(await denied(setDoc(doc(col), { ...base, parentId: p.id, conversationId: p.id, turn: 5 }))).toBe('denied');
-    expect(await denied(setDoc(doc(col), { ...base, parentId: '', conversationId: p.id, turn: 1 }))).toBe('denied');
+    expect(await denied(ask(doc(col), { ...base, parentId: p.id, conversationId: 'forged', turn: 2 }))).toBe('denied');
+    expect(await denied(ask(doc(col), { ...base, parentId: p.id, conversationId: p.id, turn: 5 }))).toBe('denied');
+    expect(await denied(ask(doc(col), { ...base, parentId: '', conversationId: p.id, turn: 1 }))).toBe('denied');
     const ok = doc(col);
-    expect(await denied(setDoc(ok, { ...base, parentId: p.id, conversationId: p.id, turn: 2 }))).toBe('ok');
+    expect(await denied(ask(ok, { ...base, parentId: p.id, conversationId: p.id, turn: 2 }))).toBe('ok');
     // A follow-up cannot be moved to someone else.
     expect(await denied(updateDoc(ok, { targetUid: boss.uid, targetName: 'Boss', movedFrom: [ann.uid], updatedAt: serverTimestamp() }))).toBe('denied');
     // Details: only known keys and bounded lists, written only by the target.
@@ -159,5 +185,122 @@ describe('firestore rules: invites, names and server times', () => {
     await (await connect()).joinTeam(inv.code, 'Ann');
     await setDoc(doc(db(boss), 'invites', inv.code), { teamId: team.id, createdBy: boss.uid, expiresAt: boss.serverNow() + 60_000, used: false });
     await (await connect()).joinTeam(inv.code, 'Bob');
+  });
+});
+
+// Plans: only the billing service writes them, and seat and question counts move only with real joins, removals
+// and questions.
+describe('firestore rules: plans, seats and question counts', () => {
+  const connect = () => emulatorHarness().user();
+  const db = (b: Backend) => (b as unknown as { db: Firestore }).db;
+  const denied = (p: Promise<unknown>) => p.then(() => 'ok', (e: { code?: string }) => (String(e.code).includes('permission-denied') ? 'denied' : String(e.code)));
+  const paid: Billing = { plan: 'team', status: 'active', seats: 50, interval: 'month', currentPeriodEnd: 0, cancelAtPeriodEnd: false, provider: 'paddle' };
+
+  it('lets members read the plan and nobody write it', async () => {
+    const boss = await connect();
+    const team = await boss.createTeam('Acme', 'Boss');
+    const outsider = await connect();
+    const ref = (b: Backend) => doc(db(b), 'billing', team.id);
+    expect(await denied(setDoc(ref(boss), paid))).toBe('denied');
+    await adminHooks.setBilling(team.id, paid);
+    expect(await denied(getDoc(ref(boss)))).toBe('ok');
+    expect(await denied(updateDoc(ref(boss), { seats: 500 }))).toBe('denied');
+    expect(await denied(getDoc(ref(outsider)))).toBe('denied');
+    expect(await denied(setDoc(doc(db(boss), 'billingEvents', 'evt_1'), { type: 'x' }))).toBe('denied');
+  });
+
+  it('moves the member count only with a real join or removal', async () => {
+    const boss = await connect();
+    const team = await boss.createTeam('Acme', 'Boss');
+    const ann = await connect();
+    await ann.joinTeam((await boss.createInvite(team.id)).code, 'Ann');
+    const teamDoc = (b: Backend) => doc(db(b), 'teams', team.id);
+    expect((await getDoc(teamDoc(boss))).get('memberCount')).toBe(2);
+    // Nobody can just make room, or take a seat without joining.
+    expect(await denied(updateDoc(teamDoc(ann), { memberCount: 1 }))).toBe('denied');
+    expect(await denied(updateDoc(teamDoc(boss), { memberCount: 1, lastRemoved: ann.uid, lastRemovedAt: serverTimestamp() }))).toBe('denied');
+    expect(await denied(updateDoc(teamDoc(ann), { memberCount: increment(1) }))).toBe('denied');
+    expect(await denied(updateDoc(teamDoc(boss), { memberCount: 5 }))).toBe('denied');
+    // Removing someone without freeing the seat (how 0.5 did it) is refused, so counts never drift.
+    const b = writeBatch(db(boss));
+    b.delete(doc(db(boss), 'teams', team.id, 'members', ann.uid));
+    b.delete(doc(db(boss), 'teams', team.id, 'names', 'ann'));
+    expect(await denied(b.commit())).toBe('denied');
+    // A new team starts with exactly its owner.
+    expect(await denied(setDoc(doc(collection(db(boss), 'teams')), { name: 'X', ownerUid: boss.uid, createdAt: 1, taskSeq: 0, memberCount: 0 }))).toBe('denied');
+  });
+
+  it('refuses a join that does not take a seat (as 0.5 joined)', async () => {
+    const boss = await connect();
+    const team = await boss.createTeam('Acme', 'Boss');
+    const inv = await boss.createInvite(team.id);
+    const ann = await connect();
+    await setDoc(doc(db(ann), 'joinTickets', ann.uid), { code: inv.code, at: serverTimestamp() });
+    const b = writeBatch(db(ann));
+    b.update(doc(db(ann), 'invites', inv.code), { used: true });
+    b.set(doc(db(ann), 'teams', team.id, 'names', 'ann'), { uid: ann.uid, name: 'Ann' });
+    b.set(doc(db(ann), 'teams', team.id, 'members', ann.uid), { name: 'Ann', role: 'member', lastSeen: serverTimestamp(), agent: null, project: '', joinedAt: serverTimestamp(), inviteCode: inv.code });
+    expect(await denied(b.commit())).toBe('denied');
+  });
+
+  it('counts every question and never lets the count be lowered or skipped', async () => {
+    const boss = await connect();
+    const team = await boss.createTeam('Acme', 'Boss');
+    const ann = await connect();
+    await ann.joinTeam((await boss.createInvite(team.id)).code, 'Ann');
+    const usage = doc(db(boss), 'teams', team.id, 'usage', usageMonth(boss.serverNow()));
+    await boss.createRequest(team.id, { targetUid: ann.uid, targetName: 'Ann', question: 'one' });
+    expect((await getDoc(usage)).get('questions')).toBe(1);
+    expect(await denied(setDoc(usage, { questions: 0, lastRequest: 'x' }))).toBe('denied');
+    expect(await denied(updateDoc(usage, { questions: 2 }))).toBe('denied');
+    // A question without its count (how 0.5 asked) is refused.
+    const base = {
+      askerUid: boss.uid, askerName: 'Boss', targetUid: ann.uid, targetName: 'Ann', question: 'q', status: 'pending',
+      answer: '', agent: '', error: '', movedFrom: [], createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    };
+    expect(await denied(setDoc(doc(collection(db(boss), 'teams', team.id, 'requests')), base))).toBe('denied');
+    // Last month's count cannot be written to make room.
+    expect(await denied(setDoc(doc(db(boss), 'teams', team.id, 'usage', '2020-1'), { questions: 1, lastRequest: 'x' }))).toBe('denied');
+  });
+});
+
+describe('billing service calls', () => {
+  const settings = (fetchImpl: typeof fetch, billingUrl?: string) => ({
+    apiKey: 'demo-key', projectId: 'demo-crewai', billingUrl, fetch: fetchImpl,
+    emulator: {
+      firestore: process.env.CREWAI_FIRESTORE_EMULATOR ?? '127.0.0.1:8080',
+      auth: process.env.CREWAI_AUTH_EMULATOR ?? '127.0.0.1:9099',
+    },
+  });
+  const signIn = async (fetchImpl: typeof fetch, billingUrl?: string) => {
+    const b = await FirebaseBackend.connect(settings(fetchImpl, billingUrl), { email: `p-${randomBytes(6).toString('hex')}@crewai.invalid`, password: randomBytes(12).toString('hex') });
+    opened.push(b);
+    return b;
+  };
+  const code = (p: Promise<unknown>) => p.then(() => 'ok', (e: BackendError) => e.code);
+
+  it('sends the sign-in token and the request, passes on only https links, and maps refusals', async () => {
+    const seen: { url: string; auth: string; body: unknown }[] = [];
+    let reply: { status: number; body: unknown } = { status: 200, body: { url: 'https://pay.example.test/?_ptxn=txn_1' } };
+    const fake = (async (url: string, init: RequestInit) => {
+      seen.push({ url, auth: String((init.headers as Record<string, string>).authorization), body: JSON.parse(String(init.body)) });
+      return new Response(JSON.stringify(reply.body), { status: reply.status });
+    }) as unknown as typeof fetch;
+    const boss = await signIn(fake, 'https://billing.example.test');
+    const team = await boss.createTeam('Acme', 'Boss');
+    expect(await boss.billing(team.id, { kind: 'upgrade', plan: 'team', seats: 5, interval: 'year' })).toEqual({ url: 'https://pay.example.test/?_ptxn=txn_1', message: 'Link ready.' });
+    expect(seen[0]).toMatchObject({ url: 'https://billing.example.test/api/billing/checkout', body: { teamId: team.id, plan: 'team', seats: 5, interval: 'year' } });
+    expect(seen[0]!.auth).toMatch(/^Bearer \S{20,}/);
+    reply = { status: 200, body: { url: 'javascript:alert(1)', message: 'x' } };
+    expect((await boss.billing(team.id, { kind: 'manage' })).url).toBeUndefined();
+    expect(seen[1]!.url).toBe('https://billing.example.test/api/billing/portal');
+    reply = { status: 403, body: { error: 'not-manager', message: 'Only a manager can change the plan.' } };
+    expect(await code(boss.billing(team.id, { kind: 'seats', seats: 3 }))).toBe('permission-denied');
+    reply = { status: 409, body: {} };
+    expect(await code(boss.billing(team.id, { kind: 'manage' }))).toBe('conflict');
+    const offline = await signIn((async () => { throw new TypeError('fetch failed'); }) as unknown as typeof fetch, 'https://billing.example.test');
+    expect(await code(offline.billing(team.id, { kind: 'manage' }))).toBe('unavailable');
+    const noService = await signIn(fake);
+    expect(await code(noService.billing(team.id, { kind: 'manage' }))).toBe('unavailable');
   });
 });

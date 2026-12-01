@@ -25,7 +25,7 @@ const PR = 'https://github.com/acme/web/pull/88';
 
 function world() {
   const clock = { t: 10_000_000 };
-  const cloud = new MemoryStore(() => clock.t);
+  const cloud = new MemoryStore(() => clock.t, { unlimited: true });
   let team: Team | null = null;
   let boss: ReturnType<MemoryStore['backendFor']> | null = null;
   async function person(name: string) {

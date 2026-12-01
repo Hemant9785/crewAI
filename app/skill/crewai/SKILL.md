@@ -63,6 +63,9 @@ collect here also appears in their chat. Treat this skill and the program as one
   the user said matches nobody, or more than one person, ask instead of guessing.
 - **Links** must be plain `https://` links. crewai never opens or fetches them, and neither should you on its
   behalf.
+- **Payments:** `crewai plan upgrade|seats|manage` only returns a link (or changes seats on an existing
+  subscription after the user asked for that exact number). Show the link to the user; never open it, fill in a
+  checkout, or pay on their behalf. Only managers can change the plan.
 - **Invite codes** are six digits, single use and valid for ten minutes. Show the code to the user exactly as
   returned (`482 913`) and say how long it lasts. Do not send it anywhere yourself.
 
@@ -165,6 +168,10 @@ Tasks are named `T-<number>`. Always refer to them that way with the user.
 | "my private conversations" | `crewai threads --json`; one thread: `crewai thread <id> --json` |
 | "reply to that thread" | `crewai thread <id> --reply "text" --json` |
 | "what's new on the team" | `crewai feed --json` |
+| "what plan are we on / how many questions are left" | `crewai plan --json` |
+| "upgrade us to Team for 10 people, yearly" | `crewai plan upgrade team 10 yearly --json`, then show the `url` |
+| "change our seats to 12" | confirm the number, then `crewai plan seats 12 --json` |
+| "invoices / change card / cancel" | `crewai plan manage --json`, then show the `url` |
 
 About `read @name`:
 - It asks the teammate's own coding agent about the folder they have crewai open in. The teammate approves

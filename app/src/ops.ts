@@ -8,7 +8,7 @@ import { CONVERSATION_MS, conversationOf, LIMITS, type Member, type ReadRequest,
 export type OpsCode =
   | 'no-team' | 'not-configured' | 'not-a-manager' | 'unknown-member' | 'ambiguous-member' | 'invalid-code'
   | 'expired' | 'team-closed' | 'permission-denied' | 'offline' | 'needs-confirmation' | 'needs-name' | 'gone'
-  | 'no-agent' | 'wrong-folder' | 'invalid' | 'not-found' | 'conflict' | 'usage';
+  | 'no-agent' | 'wrong-folder' | 'invalid' | 'not-found' | 'conflict' | 'usage' | 'limit';
 
 export class OpsError extends Error {
   constructor(public readonly code: OpsCode, message: string) {
@@ -22,7 +22,7 @@ export function toOpsError(e: unknown): OpsError {
   if (e instanceof BackendError) {
     const map: Record<BackendError['code'], OpsCode> = {
       'permission-denied': 'permission-denied', 'not-found': 'not-found', invalid: 'invalid', expired: 'expired',
-      conflict: 'conflict', unavailable: 'offline',
+      conflict: 'conflict', unavailable: 'offline', limit: 'limit',
     };
     return new OpsError(map[e.code], e.message);
   }

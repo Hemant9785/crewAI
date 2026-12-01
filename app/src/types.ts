@@ -191,3 +191,57 @@ export interface ThreadMessage {
 }
 
 export const THREAD_LIMITS = { participants: 20, title: 200, url: 500, preview: 200, messages: 300 } as const;
+
+// ───────────────────────── plans and limits
+
+export type PlanName = 'free' | 'team' | 'business' | 'enterprise';
+export type BillingStatus = 'active' | 'trialing' | 'past_due' | 'paused' | 'canceled';
+
+/**
+ * A team's plan, at `billing/{teamId}`. Only the billing service (after the payment provider confirms) writes it;
+ * the app and the rules only read it. No card, UPI or bank details are ever stored here.
+ */
+export interface Billing {
+  plan: PlanName;
+  status: BillingStatus;
+  /** Members the team has paid for. */
+  seats: number;
+  interval: 'month' | 'year' | '';
+  /** When the current paid period ends (milliseconds), 0 when unknown. */
+  currentPeriodEnd: number;
+  cancelAtPeriodEnd: boolean;
+  provider: 'paddle' | 'razorpay' | 'invoice' | '';
+}
+
+/** What `/plan` shows. */
+export interface PlanInfo {
+  billing: Billing | null;
+  members: number;
+  /** Questions asked to teammates this calendar month (UTC), follow-ups included. */
+  questions: number;
+}
+
+export type BillingAction =
+  | { kind: 'upgrade'; plan: 'team' | 'business'; seats: number; interval: 'month' | 'year' }
+  | { kind: 'manage' }
+  | { kind: 'seats'; seats: number };
+
+/** The Free plan. The same numbers are in firestore.rules. */
+export const FREE_PLAN = { members: 3, questionsPerMonth: 50 } as const;
+
+/** Paid and in good standing. A failed renewal (past_due) keeps working while the provider retries. */
+export function isPaid(b: Billing | null | undefined): boolean {
+  return !!b && b.plan !== 'free' && (b.status === 'active' || b.status === 'trialing' || b.status === 'past_due');
+}
+export function memberLimit(b: Billing | null | undefined): number {
+  return b && isPaid(b) ? b.seats : FREE_PLAN.members;
+}
+/** null means unlimited. */
+export function questionLimit(b: Billing | null | undefined): number | null {
+  return isPaid(b) ? null : FREE_PLAN.questionsPerMonth;
+}
+/** The usage document of a month, as the rules name it: "2026-12" style without zero padding ("2026-1"). */
+export function usageMonth(ms: number): string {
+  const d = new Date(ms);
+  return `${d.getUTCFullYear()}-${d.getUTCMonth() + 1}`;
+}

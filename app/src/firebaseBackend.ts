@@ -15,6 +15,7 @@ import {
   getDoc,
   getDocs,
   getFirestore,
+  increment,
   limit,
   onSnapshot,
   orderBy,
@@ -36,6 +37,7 @@ import {
 import { boundDetails } from './answerDetails.js';
 import { BackendError, type Backend, type Unsubscribe } from './backend.js';
 import { parsePrUrl } from './pr.js';
+import { questionsUsedMessage, seatsFullMessage } from './plans.js';
 import { THREAD_LIMITS, type Thread, type ThreadKind, type ThreadMessage, type ThreadStatus, type Verdict } from './types.js';
 import type { Identity } from './config.js';
 import type { FirebaseSettings } from './firebaseConfig.js';
@@ -44,6 +46,12 @@ import {
   INVITE_TTL_MS,
   LIMITS,
   type AnswerDetails,
+  type Billing,
+  type BillingAction,
+  type PlanInfo,
+  memberLimit,
+  questionLimit,
+  usageMonth,
   validName,
   type Broadcast,
   type Invite,
@@ -128,6 +136,23 @@ const toRequest = (d: QueryDocumentSnapshot | DocumentSnapshot, now: number): Re
 
 const lower = (n: string) => n.toLowerCase();
 
+const PLANS = ['free', 'team', 'business', 'enterprise'];
+const STATUSES = ['active', 'trialing', 'past_due', 'paused', 'canceled'];
+const toBilling = (d: DocumentSnapshot): Billing | null => {
+  if (!d.exists()) return null;
+  const x = d.data() as DocumentData;
+  return {
+    plan: PLANS.includes(x.plan) ? x.plan : 'free',
+    status: STATUSES.includes(x.status) ? x.status : 'canceled',
+    seats: typeof x.seats === 'number' ? x.seats : 0,
+    interval: x.interval === 'month' || x.interval === 'year' ? x.interval : '',
+    currentPeriodEnd: toMs(x.currentPeriodEnd, 0),
+    cancelAtPeriodEnd: x.cancelAtPeriodEnd === true,
+    provider: ['paddle', 'razorpay', 'invoice'].includes(x.provider) ? x.provider : '',
+  };
+};
+const BILLING_PATH: Record<BillingAction['kind'], string> = { upgrade: 'checkout', manage: 'portal', seats: 'seats' };
+
 const toTeam = (d: DocumentSnapshot, now: number): Team => {
   const x = d.data(SNAP) as DocumentData;
   const team: Team = { id: d.id, name: x.name, ownerUid: x.ownerUid, createdAt: toMs(x.createdAt, now) };
@@ -157,6 +182,10 @@ export class FirebaseBackend implements Backend {
     public readonly uid: string,
     /** Server clock minus local clock, from the sign-in token's issue time. */
     private clockOffset = 0,
+    private auth: Auth | null = null,
+    /** The billing service (https), or '' when this build has none. */
+    private billingUrl = '',
+    private fetchImpl: typeof fetch = fetch,
   ) {}
 
   serverNow(): number {
@@ -201,7 +230,7 @@ export class FirebaseBackend implements Backend {
       } catch {
         /* keep the local clock */
       }
-      return new FirebaseBackend(app, db, uid, offset);
+      return new FirebaseBackend(app, db, uid, offset, auth, cfg.billingUrl ?? '', cfg.fetch ?? fetch);
     } catch (e) {
       await terminate(db).catch(() => {});
       await deleteApp(app).catch(() => {});
@@ -228,7 +257,7 @@ export class FirebaseBackend implements Backend {
       const ref = doc(collection(this.db, 'teams'));
       const now = this.serverNow();
       const b = writeBatch(this.db);
-      b.set(ref, { name, ownerUid: this.uid, createdAt: now, taskSeq: 0 });
+      b.set(ref, { name, ownerUid: this.uid, createdAt: now, taskSeq: 0, memberCount: 1 });
       b.set(doc(this.db, 'teams', ref.id, 'names', lower(me)), { uid: this.uid, name: me });
       b.set(this.memberRef(ref.id), {
         name: me, role: 'manager', lastSeen: serverTimestamp(), agent: null, project: '', joinedAt: serverTimestamp(),
@@ -241,6 +270,15 @@ export class FirebaseBackend implements Backend {
 
   async createInvite(teamId: string): Promise<Invite> {
     return guard(async () => {
+      // The rules refuse the join itself when the team is full; this says so before anyone shares a code.
+      const [team, billing] = await Promise.all([getDoc(this.teamRef(teamId)), getDoc(this.billingRef(teamId))]);
+      if (team.exists()) {
+        const b = toBilling(billing);
+        const count = (team.data() as DocumentData).memberCount;
+        if (typeof count === 'number' && count >= memberLimit(b)) {
+          throw new BackendError('limit', seatsFullMessage((team.data() as DocumentData).name as string, b));
+        }
+      }
       for (let i = 0; i < 6; i++) {
         const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
         const expiresAt = this.serverNow() + INVITE_TTL_MS;
@@ -291,11 +329,13 @@ export class FirebaseBackend implements Backend {
         name: me, role: 'member', lastSeen: serverTimestamp(), agent: null, project: '', joinedAt: serverTimestamp(), inviteCode: c,
       });
       b.set(this.myTeamRef(teamId), { addedAt: serverTimestamp() });
+      // Takes a seat; the rules refuse it when the plan has none left.
+      b.update(this.teamRef(teamId), { memberCount: increment(1) });
       try {
         await b.commit();
       } catch (e) {
         if (String((e as { code?: string }).code).includes('permission-denied')) {
-          throw new BackendError('conflict', 'Could not join. That name may already be taken in this team, you may already be in it, or the code was just used.');
+          throw new BackendError('conflict', 'Could not join. That name may already be taken in this team, you may already be in it, the code was just used, or the team has no free seats (ask a manager to check /plan).');
         }
         throw e;
       }
@@ -366,11 +406,16 @@ export class FirebaseBackend implements Backend {
     const m = await getDoc(this.memberRef(teamId, uid));
     if (!m.exists()) throw new BackendError('not-found', 'That person is not in this team.');
     const name = (m.data() as DocumentData).name as string;
-    const b = writeBatch(this.db);
-    b.delete(this.memberRef(teamId, uid));
-    b.delete(doc(this.db, 'teams', teamId, 'names', lower(name)));
-    if (uid === this.uid) b.delete(this.myTeamRef(teamId));
-    await b.commit();
+    // Frees the seat in the same write; the rules tie the count to this exact removal.
+    await runTransaction(this.db, async (tx) => {
+      const team = await tx.get(this.teamRef(teamId));
+      const count = (team.data() as DocumentData | undefined)?.memberCount;
+      const n = typeof count === 'number' ? count : 0;
+      tx.update(this.teamRef(teamId), { memberCount: Math.max(0, n - 1), lastRemoved: uid, lastRemovedAt: serverTimestamp() });
+      tx.delete(this.memberRef(teamId, uid));
+      tx.delete(doc(this.db, 'teams', teamId, 'names', lower(name)));
+      if (uid === this.uid) tx.delete(this.myTeamRef(teamId));
+    });
   }
 
   async removeMember(teamId: string, uid: string): Promise<void> {
@@ -508,11 +553,20 @@ export class FirebaseBackend implements Backend {
       }
       const ref = doc(collection(this.db, 'teams', teamId, 'requests'));
       const now = this.serverNow();
+      // Every question counts toward the month; on Free the rules stop at the limit. Check first for a clear message.
+      const usageRef = doc(this.db, 'teams', teamId, 'usage', usageMonth(now));
+      const [usage, billing] = await Promise.all([getDoc(usageRef), getDoc(this.billingRef(teamId))]);
+      const used = usage.exists() ? Number((usage.data() as DocumentData).questions ?? 0) : 0;
+      const qLimit = questionLimit(toBilling(billing));
+      if (qLimit !== null && used >= qLimit) throw new BackendError('limit', questionsUsedMessage());
       const r = {
         askerUid: this.uid, askerName, targetUid: input.targetUid, targetName: input.targetName, question,
         status: 'pending', answer: '', agent: '', error: '', movedFrom: [] as string[], ...thread,
       };
-      await setDoc(ref, { ...r, createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
+      const b = writeBatch(this.db);
+      b.set(ref, { ...r, createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
+      b.set(usageRef, { questions: increment(1), lastRequest: ref.id }, { merge: true });
+      await b.commit();
       return { id: ref.id, ...r, createdAt: now, updatedAt: now, details: null } as ReadRequest;
     });
   }
@@ -692,6 +746,54 @@ export class FirebaseBackend implements Backend {
       limit(THREAD_LIMITS.messages),
     );
     return this.watch(q, toThreadMessage, cb);
+  }
+
+  private billingRef = (teamId: string) => doc(this.db, 'billing', teamId);
+
+  async getPlan(teamId: string): Promise<PlanInfo> {
+    return guard(async () => {
+      const [billing, team, usage] = await Promise.all([
+        getDoc(this.billingRef(teamId)),
+        getDoc(this.teamRef(teamId)),
+        getDoc(doc(this.db, 'teams', teamId, 'usage', usageMonth(this.serverNow()))),
+      ]);
+      const count = (team.data() as DocumentData | undefined)?.memberCount;
+      return {
+        billing: toBilling(billing),
+        members: typeof count === 'number' ? count : 0,
+        questions: usage.exists() ? Number((usage.data() as DocumentData).questions ?? 0) : 0,
+      };
+    });
+  }
+
+  async billing(teamId: string, action: BillingAction): Promise<{ url?: string; message: string }> {
+    if (!this.billingUrl) throw new BackendError('unavailable', 'Paid plans are not available in this build of crewai yet.');
+    const token = await this.auth?.currentUser?.getIdToken().catch(() => null);
+    if (!token) throw new BackendError('permission-denied', 'Your sign-in expired. Restart crewai and try again.');
+    const body = action.kind === 'upgrade'
+      ? { teamId, plan: action.plan, seats: action.seats, interval: action.interval }
+      : action.kind === 'seats' ? { teamId, seats: action.seats } : { teamId };
+    let res: Response;
+    try {
+      res = await this.fetchImpl(`${this.billingUrl}/api/billing/${BILLING_PATH[action.kind]}`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(20_000),
+      });
+    } catch {
+      throw new BackendError('unavailable', "Can't reach the billing service. Check your connection and try again.");
+    }
+    const json = (await res.json().catch(() => ({}))) as { url?: unknown; message?: unknown };
+    const message = typeof json.message === 'string' ? json.message.slice(0, 300) : '';
+    if (!res.ok) {
+      const code = res.status === 401 || res.status === 403 ? 'permission-denied'
+        : res.status === 404 ? 'not-found' : res.status === 409 ? 'conflict' : res.status === 400 ? 'invalid' : 'unavailable';
+      throw new BackendError(code, message || 'The billing service could not do that. Try again later.');
+    }
+    // Only a plain https link is passed on, and it is shown, never opened.
+    const url = typeof json.url === 'string' && /^https:\/\/\S{4,2000}$/.test(json.url) ? json.url : undefined;
+    return { url, message: message || (url ? 'Link ready.' : 'Done.') };
   }
 
   async close(): Promise<void> {

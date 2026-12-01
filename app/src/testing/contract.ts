@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { BackendError, type Backend, type Unsubscribe } from '../backend.js';
-import type { Broadcast, ReadRequest, Task } from '../types.js';
+import type { Billing, Broadcast, ReadRequest, Task } from '../types.js';
 
 export interface Harness {
   /** A new, signed-in user on the shared service. */
@@ -8,7 +8,16 @@ export interface Harness {
   /** Only available when time can be controlled (the in-memory service). */
   advance?: (ms: number) => void;
   done?: () => Promise<void>;
+  /** What the billing service writes after a payment (null: back to Free). */
+  setBilling?(teamId: string, b: Billing | null): Promise<void>;
+  /** Sets this month's question count, as if that many had been asked. */
+  setUsage?(teamId: string, questions: number): Promise<void>;
 }
+
+/** A paid plan with room for everyone, for tests about other things. */
+export const ROOMY: Billing = {
+  plan: 'enterprise', status: 'active', seats: 1000, interval: 'year', currentPeriodEnd: 0, cancelAtPeriodEnd: false, provider: 'invoice',
+};
 
 const code = (p: Promise<unknown>) => p.then(() => 'ok', (e: unknown) => (e instanceof BackendError ? e.code : 'other'));
 
@@ -49,6 +58,7 @@ export function runContract(label: string, make: () => Promise<Harness> | Harnes
       const h = await make();
       const boss = await h.user();
       const team = await boss.createTeam('Acme', 'Boss');
+      await h.setBilling?.(team.id, ROOMY);
       const join = async (name: string) => {
         const b = await h.user();
         const inv = await boss.createInvite(team.id);
@@ -369,6 +379,75 @@ export function runContract(label: string, make: () => Promise<Harness> | Harnes
       expect(t!.num).toBe(1);
       const seen = await first<Task[]>((cb) => ann.subscribeTasks(team.id, cb), (v) => v.length >= 1);
       expect(seen.map((x) => x.text)).toEqual(['three']);
+      await h.done?.();
+    });
+  });
+
+  describe(`plan contract: ${label}`, () => {
+    async function free() {
+      const h = await make();
+      const boss = await h.user();
+      const team = await boss.createTeam('Acme', 'Boss');
+      const join = async (name: string) => {
+        const b = await h.user();
+        await b.joinTeam((await boss.createInvite(team.id)).code, name);
+        return b;
+      };
+      return { h, boss, team, join };
+    }
+
+    it('keeps a Free team to 3 members, counts leaving and removal, and grows with paid seats', async (ctx) => {
+      const { h, boss, team, join } = await free();
+      if (!h.setBilling) return ctx.skip();
+      expect(await boss.getPlan(team.id)).toEqual({ billing: null, members: 1, questions: 0 });
+      const ann = await join('Ann');
+      // A code made while there was room still cannot take a seat that is gone.
+      const early = await boss.createInvite(team.id);
+      await join('Bob');
+      expect((await ann.getPlan(team.id)).members).toBe(3);
+      expect(await code(boss.createInvite(team.id))).toBe('limit');
+      expect(await code((await h.user()).joinTeam(early.code, 'Carl'))).not.toBe('ok');
+
+      await ann.leaveTeam(team.id);
+      expect((await boss.getPlan(team.id)).members).toBe(2);
+      const dan = await join('Dan');
+      await boss.removeMember(team.id, dan.uid);
+      expect((await boss.getPlan(team.id)).members).toBe(2);
+
+      const paid: Billing = { plan: 'team', status: 'active', seats: 4, interval: 'month', currentPeriodEnd: 2_000_000_000_000, cancelAtPeriodEnd: false, provider: 'paddle' };
+      await h.setBilling!(team.id, paid);
+      await join('Eve');
+      await join('Fay');
+      expect(await boss.getPlan(team.id)).toMatchObject({ billing: paid, members: 4 });
+      expect(await code(boss.createInvite(team.id))).toBe('limit');
+
+      // A cancelled plan falls back to Free: nobody is removed, but nobody new can join.
+      await h.setBilling!(team.id, { ...paid, status: 'canceled' });
+      expect(await code(boss.createInvite(team.id))).toBe('limit');
+      expect((await boss.getPlan(team.id)).members).toBe(4);
+      await h.done?.();
+    });
+
+    it('stops a Free team at 50 questions a month, follow-ups included, and lifts it on a paid plan', async (ctx) => {
+      const { h, boss, team, join } = await free();
+      if (!h.setBilling || !h.setUsage) return ctx.skip();
+      const ann = await join('Ann');
+      await h.setUsage!(team.id, 48);
+      const first1 = await boss.createRequest(team.id, { targetUid: ann.uid, targetName: 'Ann', question: 'one' });
+      await ann.respondRequest(team.id, first1.id, { status: 'answered', answer: 'a' });
+      await boss.createRequest(team.id, { targetUid: ann.uid, targetName: 'Ann', question: 'two', parentId: first1.id });
+      expect((await ann.getPlan(team.id)).questions).toBe(50);
+      expect(await code(boss.createRequest(team.id, { targetUid: ann.uid, targetName: 'Ann', question: 'three' }))).toBe('limit');
+      await h.setBilling!(team.id, { plan: 'team', status: 'past_due', seats: 5, interval: 'month', currentPeriodEnd: 0, cancelAtPeriodEnd: false, provider: 'paddle' });
+      await boss.createRequest(team.id, { targetUid: ann.uid, targetName: 'Ann', question: 'three' });
+      expect((await boss.getPlan(team.id)).questions).toBe(51);
+      await h.done?.();
+    });
+
+    it('shows the plan only to members', async () => {
+      const { h, team } = await free();
+      const outsider = await h.user();
+      expect(await code(outsider.getPlan(team.id))).toBe('permission-denied');
       await h.done?.();
     });
   });

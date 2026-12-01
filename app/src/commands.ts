@@ -18,6 +18,7 @@ export const COMMANDS: CommandInfo[] = [
   { name: 'invite', usage: '/invite', desc: 'get a code to add someone (managers)' },
   { name: 'team', usage: '/team [switch]', desc: 'people and switching teams' },
   { name: 'leave', usage: '/leave', desc: 'leave this team (the owner closes it)' },
+  { name: 'plan', usage: '/plan [upgrade|seats|manage]', desc: 'your plan and limits; managers upgrade' },
   { name: 'agent', usage: '/agent [codex|claude|auto]', desc: 'switch your coding agent' },
   { name: 'new', usage: '/new', desc: 'start a new chat' },
   { name: 'help', usage: '/help', desc: 'show commands' },
@@ -36,6 +37,7 @@ export type Parsed =
   | { kind: 'threads' }
   | { kind: 'team'; sub?: string; target?: string }
   | { kind: 'agent'; name?: string }
+  | { kind: 'plan'; req: PlanRequest }
   | { kind: 'new' | 'help' | 'quit' }
   | { kind: 'ask'; text: string }
   | { kind: 'empty' }
@@ -126,6 +128,10 @@ export function parseInput(raw: string): Parsed {
     }
     case 'agent':
       return { kind: 'agent', name: rest.toLowerCase() || undefined };
+    case 'plan': {
+      const req = parsePlanWords(rest.split(/\s+/).filter(Boolean));
+      return 'error' in req ? { kind: 'error', message: req.error } : { kind: 'plan', req };
+    }
     case 'new':
     case 'help':
       return { kind: name };
@@ -161,4 +167,37 @@ export function activeMention(text: string): { query: string; start: number } | 
 
 export function mentionName(name: string): string {
   return name.replace(/\s+/g, '_');
+}
+
+export type PlanRequest =
+  | { sub: 'show' }
+  | { sub: 'upgrade'; plan?: 'team' | 'business'; seats?: number; interval?: 'month' | 'year' }
+  | { sub: 'manage' }
+  | { sub: 'seats'; seats: number };
+
+export const PLAN_USAGE = 'Use /plan, /plan upgrade [team|business] [seats] [yearly], /plan seats <number> or /plan manage.';
+
+const seatsOf = (w: string): number | null => (/^\d{1,4}$/.test(w) ? Number(w) : null);
+
+export function parsePlanWords(words: string[]): PlanRequest | { error: string } {
+  const [sub, ...rest] = words.map((w) => w.toLowerCase());
+  if (!sub || sub === 'show' || sub === 'status') return rest.length ? { error: PLAN_USAGE } : { sub: 'show' };
+  if (sub === 'manage' || sub === 'billing' || sub === 'invoices') return rest.length ? { error: 'Type /plan manage on its own.' } : { sub: 'manage' };
+  if (sub === 'seats') {
+    const n = rest.length === 1 ? seatsOf(rest[0]!) : null;
+    return n ? { sub: 'seats', seats: n } : { error: 'Say how many seats: /plan seats 10.' };
+  }
+  if (sub === 'upgrade' || sub === 'buy') {
+    const out: Extract<PlanRequest, { sub: 'upgrade' }> = { sub: 'upgrade' };
+    for (const w of rest) {
+      const n = seatsOf(w);
+      if (w === 'team' || w === 'business') out.plan = w;
+      else if (n) out.seats = n;
+      else if (w === 'yearly' || w === 'year' || w === 'annual') out.interval = 'year';
+      else if (w === 'monthly' || w === 'month') out.interval = 'month';
+      else return { error: `"${w}" is not a plan, a number of seats, or yearly/monthly. ${PLAN_USAGE}` };
+    }
+    return out;
+  }
+  return { error: PLAN_USAGE };
 }

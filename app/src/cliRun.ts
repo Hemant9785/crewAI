@@ -5,15 +5,17 @@ import { basename } from 'node:path';
 import type { AgentRunner } from './agents.js';
 import { BackendError, type Backend } from './backend.js';
 import { detectVia, parseCliArgs, type CliFlags } from './cliArgs.js';
-import { parseInput } from './commands.js';
+import { parseInput, parsePlanWords } from './commands.js';
 import type { LocalStore } from './config.js';
 import { Engine } from './engine.js';
 import { clip, formatCode } from './format.js';
 import { buildInbox } from './inbox.js';
 import { askTeammate, assignTasks, changeTask, findMember, findTask, followUp, followUpParent, OpsError, toOpsError, type TeamView } from './ops.js';
 import { answerHeader, answerMeta, inviteLine, memberLine, STATUS_LABEL, taskLine, teamEvents, teamLine } from './present.js';
+import { runPlan } from './planOps.js';
+import { planLabel } from './plans.js';
 import { startFollowup, startReview, threadLabel, unreadThreads } from './threads.js';
-import { conversationOf, isOnline, TERMINAL_REQUEST, type Member, type MyTeam, type ReadRequest, type Task, type TaskStatus, type Team, type Thread } from './types.js';
+import { conversationOf, isOnline, isPaid, memberLimit, questionLimit, TERMINAL_REQUEST, type Member, type MyTeam, type ReadRequest, type Task, type TaskStatus, type Team, type Thread } from './types.js';
 import { visibleTasks } from './ui/tasklist.js';
 
 export interface CliDeps {
@@ -54,6 +56,8 @@ const USAGE = `crewai commands (add --json for machine-readable output):
   crewai followup T-4 [@name] <question>      crewai review <https link> @name <comments>
   crewai threads    crewai thread <id> [--reply <text>] [--verdict approved|changes|comment]
   crewai feed                           what changed since you last ran it
+  crewai plan                           the team's plan, members and questions this month
+  crewai plan upgrade [team|business] [seats] [yearly]   a link to pay (managers)   crewai plan seats <n> | manage
 Options: --team <name> acts on another of your teams. --via <name> labels who ran it.`;
 
 const ok = (message: string, data: Record<string, unknown> = {}): CliResult => ({
@@ -170,6 +174,8 @@ class Cli {
         return this.withTeam((l) => this.read(l, after(1)));
       case 'more':
         return this.withTeam((l) => this.more(l, after(1)));
+      case 'plan':
+        return this.withTeam((l) => this.plan(l, words.slice(1)));
       case 'requests':
         return this.withTeam((l) => this.requests(l));
       case 'request':
@@ -615,6 +621,22 @@ class Cli {
       ? `Waiting for you in ${l.team.name}:\n${items.map((i, n) => ` ${n + 1}. ${i.summary}  [${i.id}]`).join('\n')}`
       : `Nothing is waiting for you in ${l.team.name}.`;
     return ok(text, { items: items.map((i) => ({ ...i, untrusted: ['text', 'summary'] })) });
+  }
+
+  /** Never pays: it returns a link for the person to open themself. */
+  private async plan(l: Loaded, words: string[]): Promise<CliResult> {
+    const req = parsePlanWords(words);
+    if ('error' in req) throw usage(req.error.replace(/\/plan/g, 'crewai plan'));
+    const r = await runPlan(l.view, l.team.name, req);
+    const b = r.info.billing;
+    return ok(r.text.replace(/\/plan/g, 'crewai plan'), {
+      plan: {
+        name: planLabel(b).toLowerCase(), paid: isPaid(b), status: b?.status ?? null, seats: memberLimit(b), interval: b?.interval || null,
+        renewsOrEnds: b?.currentPeriodEnd || null, cancelAtPeriodEnd: b?.cancelAtPeriodEnd ?? false, provider: b?.provider || null,
+      },
+      members: r.info.members, questionsThisMonth: r.info.questions, questionLimit: questionLimit(b),
+      ...(r.url ? { url: r.url, note: 'Show this link to the person. Do not open it or pay on their behalf.' } : {}),
+    });
   }
 
   private async decide(l: Loaded, what: 'approve' | 'decline', raw: string): Promise<CliResult> {

@@ -25,7 +25,7 @@ function scripted(who: string, delayMs: number, available: AgentName[]): AgentRu
  * Nothing leaves this process.
  */
 export async function createDemo() {
-  const cloud = new MemoryStore();
+  const cloud = new MemoryStore(Date.now, { unlimited: true });
   const dir = mkdtempSync(join(tmpdir(), 'crewai-demo-'));
   const store = new LocalStore(dir);
   const temps: string[] = [];

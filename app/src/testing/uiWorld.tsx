@@ -35,7 +35,7 @@ export async function cleanupWorlds(): Promise<void> {
 
 /** A team of Boss (the user), Hemant and Ravi with `n` tasks of mixed status assigned to Boss. */
 export async function world(n: number, opts: { agents?: AgentName[] } = {}) {
-  const cloud = new MemoryStore();
+  const cloud = new MemoryStore(Date.now, { unlimited: true });
   const boss = cloud.backendFor('u-boss');
   const team = await boss.createTeam('Acme', 'Boss');
   for (const name of ['Hemant', 'Ravi']) {

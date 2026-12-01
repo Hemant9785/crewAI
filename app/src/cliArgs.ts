@@ -3,7 +3,7 @@
 /** First words that select the command form. Bare `crewai` still opens the chat window. */
 export const CLI_COMMANDS = [
   'status', 'team', 'teams', 'invite', 'task', 'tasks', 'broadcast', 'read', 'more', 'requests', 'request', 'followup',
-  'review', 'threads', 'thread', 'feed', 'inbox', 'approve', 'decline',
+  'review', 'threads', 'thread', 'feed', 'inbox', 'approve', 'decline', 'plan',
 ] as const;
 
 export interface CliFlags {

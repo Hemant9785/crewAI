@@ -1,6 +1,6 @@
 # Payments: implementation plan
 
-Status: plan, 2026-12-01. Nothing built. Provider facts were checked on 2026-12-01 (sources at the end) and must be
+Status: built 2026-12-01 (task 33), not deployed; owner steps in [payments-setup.md](payments-setup.md). Provider facts were checked on 2026-12-01 (sources at the end) and must be
 confirmed with each provider before signing up; fees and eligibility change often.
 
 Goal: anyone in India or anywhere else can pay for RepoBridge (the `crewai` app) by themselves, and enterprises can

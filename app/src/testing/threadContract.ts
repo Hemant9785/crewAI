@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { BackendError } from '../backend.js';
 import type { Thread, ThreadMessage } from '../types.js';
-import { first, noData, type Harness } from './contract.js';
+import { first, noData, ROOMY, type Harness } from './contract.js';
 
 const code = (p: Promise<unknown>) => p.then(() => 'ok', (e: unknown) => (e instanceof BackendError ? e.code : 'other'));
 const PR = 'https://github.com/acme/web/pull/88';
@@ -13,6 +13,7 @@ export function runThreadContract(label: string, make: () => Promise<Harness> | 
       const h = await make();
       const boss = await h.user();
       const team = await boss.createTeam('Acme', 'Boss');
+      await h.setBilling?.(team.id, ROOMY);
       const join = async (name: string) => {
         const b = await h.user();
         await b.joinTeam((await boss.createInvite(team.id)).code, name);

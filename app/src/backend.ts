@@ -1,9 +1,11 @@
 import type {
   AnswerDetails,
+  BillingAction,
   Broadcast,
   Invite,
   Member,
   MyTeam,
+  PlanInfo,
   PresenceInfo,
   ReadRequest,
   Task,
@@ -26,7 +28,9 @@ export class BackendError extends Error {
       | 'invalid'
       | 'expired'
       | 'conflict'
-      | 'unavailable',
+      | 'unavailable'
+      /** A plan limit (members or questions); a manager can upgrade. */
+      | 'limit',
     message: string,
   ) {
     super(message);
@@ -140,6 +144,15 @@ export interface Backend {
   subscribeThreads(teamId: string, cb: (items: Thread[]) => void): Unsubscribe;
   /** Messages of one thread, oldest first. Empty unless I am a participant. */
   subscribeMessages(teamId: string, threadId: string, cb: (items: ThreadMessage[]) => void): Unsubscribe;
+
+  /** The team's plan, member count and questions this month. Any member may read it; nobody may write it. */
+  getPlan(teamId: string): Promise<PlanInfo>;
+  /**
+   * Managers only. Asks the billing service for a checkout link (`upgrade`), a customer portal link (`manage`), or
+   * to change the number of paid seats (`seats`). The plan itself changes only when the payment provider confirms.
+   * Links are returned, never opened.
+   */
+  billing(teamId: string, action: BillingAction): Promise<{ url?: string; message: string }>;
 
   close(): Promise<void>;
 }

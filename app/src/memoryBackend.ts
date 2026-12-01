@@ -7,7 +7,14 @@ import {
   validName,
   LIMITS,
   type AnswerDetails,
+  type Billing,
+  type BillingAction,
   type Broadcast,
+  type PlanInfo,
+  isPaid,
+  memberLimit,
+  questionLimit,
+  usageMonth,
   type Invite,
   type Member,
   type MyTeam,
@@ -24,6 +31,7 @@ import {
   THREAD_LIMITS,
 } from './types.js';
 import { parsePrUrl } from './pr.js';
+import { questionsUsedMessage, seatsFullMessage } from './plans.js';
 
 interface TeamRow extends Team {
   taskSeq: number;
@@ -48,9 +56,33 @@ export class MemoryStore {
   requests = new Map<string, ReadRequest[]>();
   threads = new Map<string, Thread[]>();
   threadMessages = new Map<string, ThreadMessage[]>();
+  /** Plans, as the billing service would write them after the payment provider confirms. */
+  billing = new Map<string, Billing>();
+  /** Questions per team and month: `${teamId}/${usageMonth}`. */
+  usage = new Map<string, number>();
+  /** What managers asked the billing service for, newest last. */
+  billingCalls: { teamId: string; uid: string; action: BillingAction }[] = [];
   private listeners = new Set<() => void>();
 
-  constructor(public now: () => number = Date.now) {}
+  /**
+   * `unlimited` lifts the Free plan's limits for every team, for demos and for tests about other things. Plan tests
+   * leave it off, so this service enforces the same limits as firestore.rules.
+   */
+  constructor(public now: () => number = Date.now, private opts: { unlimited?: boolean } = {}) {}
+
+  /** The billing service's write after a webhook (null: back to Free). */
+  setBilling(teamId: string, b: Billing | null): void {
+    if (b) this.billing.set(teamId, { ...b });
+    else this.billing.delete(teamId);
+    this.changed();
+  }
+  /** The plan the limits use. */
+  planOf(teamId: string): Billing | null {
+    if (this.opts.unlimited) {
+      return { plan: 'enterprise', status: 'active', seats: 1_000_000, interval: '', currentPeriodEnd: 0, cancelAtPeriodEnd: false, provider: 'invoice' };
+    }
+    return this.billing.get(teamId) ?? null;
+  }
 
   listen(fn: () => void): Unsubscribe {
     this.listeners.add(fn);
@@ -128,6 +160,7 @@ class MemoryBackend implements Backend {
   async createInvite(teamId: string): Promise<Invite> {
     const me = this.requireMember(teamId);
     if (me.role !== 'manager') throw new BackendError('permission-denied', 'Only a manager can invite people.');
+    this.checkSeat(teamId);
     let code = '';
     do {
       code = String(randomInt(0, 1_000_000)).padStart(6, '0');
@@ -147,6 +180,7 @@ class MemoryBackend implements Backend {
     if (this.s.teams.get(inv.teamId)?.closedAt !== undefined) throw new BackendError('conflict', 'That team is no longer active.');
     if (this.member(inv.teamId)) throw new BackendError('conflict', "You're already in this team.");
     if (this.nameTaken(inv.teamId, me)) throw new BackendError('conflict', 'That name is taken in this team. Pick another.');
+    this.checkSeat(inv.teamId);
     inv.used = true;
     const now = this.s.now();
     this.s.members.get(inv.teamId)!.set(this.uid, {
@@ -155,6 +189,13 @@ class MemoryBackend implements Backend {
     this.s.changed();
     const t = this.s.teams.get(inv.teamId)!;
     return { id: t.id, name: t.name, ownerUid: t.ownerUid, createdAt: t.createdAt };
+  }
+
+  private checkSeat(teamId: string): void {
+    const b = this.s.planOf(teamId);
+    if ((this.s.members.get(teamId)?.size ?? 0) >= memberLimit(b)) {
+      throw new BackendError('limit', seatsFullMessage(this.s.teams.get(teamId)?.name ?? 'This team', b));
+    }
   }
 
   async getTeam(teamId: string): Promise<Team | null> {
@@ -327,11 +368,17 @@ class MemoryBackend implements Backend {
       if (p.turn + 1 > LIMITS.turns) throw new BackendError('invalid', `A conversation has at most ${LIMITS.turns} questions. Start a new one with /read.`);
       thread = { parentId: p.id, conversationId: conversationOf(p), turn: p.turn + 1 };
     }
+    const question = bounded(input.question, LIMITS.text, 'Question');
     const now = this.s.now();
+    const usageKey = `${teamId}/${usageMonth(now)}`;
+    const used = this.s.usage.get(usageKey) ?? 0;
+    const qLimit = questionLimit(this.s.planOf(teamId));
+    if (qLimit !== null && used >= qLimit) throw new BackendError('limit', questionsUsedMessage());
+    this.s.usage.set(usageKey, used + 1);
     const r: ReadRequest = {
       id: randomUUID(), askerUid: this.uid, askerName: me.name,
       targetUid: input.targetUid, targetName: input.targetName,
-      question: bounded(input.question, LIMITS.text, 'Question'),
+      question,
       status: 'pending', answer: '', agent: '', error: '', movedFrom: [], createdAt: now, updatedAt: now,
       ...thread, details: null,
     };
@@ -512,6 +559,42 @@ class MemoryBackend implements Backend {
       },
       cb,
     );
+  }
+
+  async getPlan(teamId: string): Promise<PlanInfo> {
+    this.requireMember(teamId);
+    const b = this.s.billing.get(teamId) ?? null;
+    return {
+      billing: b ? { ...b } : null,
+      members: this.s.members.get(teamId)?.size ?? 0,
+      questions: this.s.usage.get(`${teamId}/${usageMonth(this.s.now())}`) ?? 0,
+    };
+  }
+
+  /** Behaves like the billing service: managers only, links never opened, plans change only via setBilling. */
+  async billing(teamId: string, action: BillingAction): Promise<{ url?: string; message: string }> {
+    const me = this.requireMember(teamId);
+    if (me.role !== 'manager') throw new BackendError('permission-denied', 'Only a manager can change the plan.');
+    const b = this.s.billing.get(teamId) ?? null;
+    const members = this.s.members.get(teamId)?.size ?? 0;
+    const seatsOk = (n: number) => {
+      if (!Number.isInteger(n) || n < 1 || n > 1000) throw new BackendError('invalid', 'Seats are a whole number from 1 to 1000.');
+      if (n < members) throw new BackendError('invalid', `The team has ${members} members, so it needs at least ${members} seats.`);
+    };
+    this.s.billingCalls.push({ teamId, uid: this.uid, action: structuredClone(action) });
+    if (action.kind === 'upgrade') {
+      seatsOk(action.seats);
+      if (b && isPaid(b)) throw new BackendError('conflict', `This team already has the ${b.plan} plan. Change seats with /plan seats, or billing details with /plan manage.`);
+      return { url: `https://pay.example.test/checkout?team=${encodeURIComponent(teamId)}&plan=${action.plan}&seats=${action.seats}&interval=${action.interval}`, message: 'Checkout link ready.' };
+    }
+    if (action.kind === 'manage') {
+      if (!b || b.provider !== 'paddle') throw new BackendError('not-found', 'This team has no card or UPI subscription to manage.');
+      return { url: 'https://pay.example.test/portal', message: 'Billing portal link ready.' };
+    }
+    seatsOk(action.seats);
+    if (!b || !isPaid(b) || b.provider !== 'paddle') throw new BackendError('not-found', 'This team has no paid subscription. Start one with /plan upgrade.');
+    if (b.seats === action.seats) return { message: `The team already has ${action.seats} seats.` };
+    return { message: `Seats change to ${action.seats}. The difference is charged or credited now, prorated.` };
   }
 
   async close(): Promise<void> {}

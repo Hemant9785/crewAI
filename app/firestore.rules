@@ -55,6 +55,27 @@ service cloud.firestore {
     }
     function serverTime(v) { return v == request.time; }
 
+    // Plans. `billing/{teamId}` is written only by the billing service (Admin SDK) after the payment provider
+    // confirms; clients can read it, never write it. The Free numbers match FREE_PLAN in src/types.ts.
+    function billingPath(teamId) { return /databases/$(database)/documents/billing/$(teamId); }
+    function usagePath(teamId, m) { return /databases/$(database)/documents/teams/$(teamId)/usage/$(m); }
+    function paid(teamId) {
+      return exists(billingPath(teamId))
+        && get(billingPath(teamId)).data.plan in ['team', 'business', 'enterprise']
+        && get(billingPath(teamId)).data.status in ['active', 'trialing', 'past_due'];
+    }
+    function seatLimit(teamId) { return paid(teamId) ? get(billingPath(teamId)).data.seats : 3; }
+    function countOf(d) { return d.get('memberCount', 0); }
+    // This month on the server's clock (UTC), as "2026-12" ("2026-1" in January).
+    function monthId() { return string(request.time.year()) + '-' + string(request.time.month()); }
+    // Each new question adds one to this month's count in the same write; Free teams stop at 50.
+    function usageOk(teamId, id) {
+      let m = monthId();
+      let before = exists(usagePath(teamId, m)) ? get(usagePath(teamId, m)).data.questions : 0;
+      let after = getAfter(usagePath(teamId, m)).data;
+      return after.lastRequest == id && after.questions == before + 1 && (paid(teamId) || after.questions <= 50);
+    }
+
     function inviteOk(teamId, code) {
       return code is string && code.matches('^[0-9]{6}$')
         && get(invitePath(code)).data.teamId == teamId
@@ -113,6 +134,10 @@ service cloud.firestore {
 
     // Each person's own list of teams. A hint only: membership documents decide access, and an entry can
     // only be written together with (or after) the membership it points to.
+    match /billing/{teamId} {
+      allow read: if isMember(teamId);
+    }
+
     match /users/{uid}/teams/{teamId} {
       allow read, delete: if signedIn() && request.auth.uid == uid;
       allow create, update: if signedIn() && request.auth.uid == uid
@@ -125,16 +150,34 @@ service cloud.firestore {
       // Members can still read the record of a closed team, which is how they learn it closed.
       allow get: if hasMembership(teamId);
       allow create: if signedIn()
-        && request.resource.data.keys().hasOnly(['name', 'ownerUid', 'createdAt', 'taskSeq'])
+        && request.resource.data.keys().hasOnly(['name', 'ownerUid', 'createdAt', 'taskSeq', 'memberCount'])
         && request.resource.data.ownerUid == request.auth.uid
         && okText(request.resource.data.name, 40)
         && request.resource.data.taskSeq == 0
+        && request.resource.data.memberCount == 1
         && request.resource.data.createdAt is number;
       // Task numbers: one transaction may reserve up to 8 numbers (one per assignee).
       allow update: if isMember(teamId)
         && changed(['taskSeq'])
         && request.resource.data.taskSeq > resource.data.taskSeq
         && request.resource.data.taskSeq <= resource.data.taskSeq + 8;
+      // Someone joining takes a seat, in the same write as their membership, while the plan has one free.
+      allow update: if signedIn()
+        && changed(['memberCount'])
+        && isOpen(teamId)
+        && !exists(memberPath(teamId, request.auth.uid))
+        && existsAfter(memberPath(teamId, request.auth.uid))
+        && request.resource.data.memberCount == countOf(resource.data) + 1
+        && request.resource.data.memberCount <= seatLimit(teamId);
+      // Leaving or removing frees a seat, in the same write that deletes exactly that membership.
+      allow update: if isMember(teamId)
+        && changed(['memberCount', 'lastRemoved', 'lastRemovedAt'])
+        && serverTime(request.resource.data.lastRemovedAt)
+        && request.resource.data.lastRemoved is string
+        && exists(memberPath(teamId, request.resource.data.lastRemoved))
+        && !existsAfter(memberPath(teamId, request.resource.data.lastRemoved))
+        && ((countOf(resource.data) > 0 && request.resource.data.memberCount == countOf(resource.data) - 1)
+            || (countOf(resource.data) <= 0 && request.resource.data.memberCount == 0));
       // Only the owner closes a team, once.
       allow update: if isMember(teamId)
         && resource.data.ownerUid == request.auth.uid
@@ -171,11 +214,13 @@ service cloud.firestore {
           && (
             (request.resource.data.role == 'manager'
               && !exists(teamPath(teamId))
-              && getAfter(teamPath(teamId)).data.ownerUid == uid)
+              && getAfter(teamPath(teamId)).data.ownerUid == uid
+              && getAfter(teamPath(teamId)).data.memberCount == 1)
             ||
             (request.resource.data.role == 'member'
               && isOpen(teamId)
-              && inviteOk(teamId, request.resource.data.inviteCode))
+              && inviteOk(teamId, request.resource.data.inviteCode)
+              && countOf(getAfter(teamPath(teamId)).data) == countOf(get(teamPath(teamId)).data) + 1)
           );
         allow update: if
           // presence, by the member themself
@@ -196,7 +241,21 @@ service cloud.firestore {
         allow delete: if isMember(teamId)
           && (request.auth.uid == uid || isManager(teamId))
           && uid != get(teamPath(teamId)).data.ownerUid
-          && !existsAfter(namePath(teamId, resource.data.name.lower()));
+          && !existsAfter(namePath(teamId, resource.data.name.lower()))
+          && getAfter(teamPath(teamId)).data.get('lastRemoved', '') == uid
+          && getAfter(teamPath(teamId)).data.get('lastRemovedAt', null) == request.time;
+      }
+
+      // Teammate questions per month, for the Free plan's limit. Only grows, by one, with a new question.
+      match /usage/{month} {
+        allow read: if isMember(teamId);
+        allow create, update: if isMember(teamId)
+          && month == monthId()
+          && request.resource.data.keys().hasOnly(['questions', 'lastRequest'])
+          && request.resource.data.lastRequest is string
+          && !exists(requestPath(teamId, request.resource.data.lastRequest))
+          && existsAfter(requestPath(teamId, request.resource.data.lastRequest))
+          && request.resource.data.questions == (resource == null ? 0 : resource.data.questions) + 1;
       }
 
       match /broadcasts/{id} {
@@ -310,6 +369,7 @@ service cloud.firestore {
         allow create: if isMember(teamId)
           && request.resource.data.keys().hasOnly(['askerUid', 'askerName', 'targetUid', 'targetName', 'question', 'status', 'answer', 'agent', 'error', 'movedFrom', 'createdAt', 'updatedAt', 'parentId', 'conversationId', 'turn'])
           && (firstTurn(request.resource.data) || followUpOk(teamId, request.resource.data))
+          && usageOk(teamId, id)
           && request.resource.data.askerUid == request.auth.uid
           && request.resource.data.askerName == me(teamId).name
           && exists(memberPath(teamId, request.resource.data.targetUid))

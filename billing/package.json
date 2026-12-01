@@ -1,0 +1,25 @@
+{
+  "name": "repobridge-billing",
+  "version": "0.1.0",
+  "description": "Billing service for crewai/RepoBridge: Paddle checkout, webhooks and customer portal, writing each team's plan to Firestore",
+  "type": "module",
+  "private": true,
+  "license": "UNLICENSED",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "set-plan": "node scripts/set-plan.mjs",
+    "backfill": "node scripts/backfill-member-counts.mjs"
+  },
+  "dependencies": {
+    "firebase-admin": "^13.10.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

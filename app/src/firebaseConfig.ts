@@ -10,6 +10,18 @@ export interface FirebaseSettings {
   projectId: string;
   appId?: string;
   emulator?: { firestore: string; auth: string };
+  /** The billing service for paid plans (https; http only for localhost while developing). Public, not a secret. */
+  billingUrl?: string;
+  /** Tests only: replaces fetch for billing calls. */
+  fetch?: typeof fetch;
+}
+
+/** A billing service address the app will call, or undefined. Trailing slashes are dropped. */
+export function cleanBillingUrl(v: string | undefined): string | undefined {
+  const t = (v ?? '').trim().replace(/\/+$/, '');
+  if (/^https:\/\/[A-Za-z0-9.-]+(:\d+)?(\/[\w./-]*)?$/.test(t)) return t;
+  if (/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(t)) return t;
+  return undefined;
 }
 
 /**
@@ -42,6 +54,7 @@ export function loadFirebaseSettings(home: string, env: NodeJS.ProcessEnv = proc
     authDomain: env.CREWAI_FIREBASE_AUTH_DOMAIN ?? file.authDomain ?? embedded.authDomain,
     appId: env.CREWAI_FIREBASE_APP_ID ?? file.appId ?? embedded.appId,
     emulator,
+    billingUrl: cleanBillingUrl(env.CREWAI_BILLING_URL ?? file.billingUrl ?? embedded.billingUrl),
   };
 }
 
