@@ -2,7 +2,7 @@
 
 /** First words that select the command form. Bare `crewai` still opens the chat window. */
 export const CLI_COMMANDS = [
-  'status', 'team', 'teams', 'invite', 'task', 'tasks', 'broadcast', 'read', 'requests', 'request', 'followup',
+  'status', 'team', 'teams', 'invite', 'task', 'tasks', 'broadcast', 'read', 'more', 'requests', 'request', 'followup',
   'review', 'threads', 'thread', 'feed', 'inbox', 'approve', 'decline',
 ] as const;
 
@@ -20,6 +20,8 @@ export interface CliFlags {
   reply?: string;
   verdict?: 'approved' | 'changes' | 'comment';
   via?: string;
+  /** `read --followup <id>`: the answered question this one follows up. */
+  followup?: string;
 }
 
 export interface CliArgs {
@@ -27,7 +29,7 @@ export interface CliArgs {
   flags: CliFlags;
 }
 
-const VALUE_FLAGS = new Set(['team', 'as', 'wait', 'reply', 'verdict', 'via']);
+const VALUE_FLAGS = new Set(['team', 'as', 'wait', 'reply', 'verdict', 'via', 'followup']);
 const BOOL_FLAGS: Record<string, keyof CliFlags> = {
   json: 'json', yes: 'yes', all: 'all', open: 'open', once: 'once', 'for-7-days': 'for7', here: 'here',
 };
@@ -71,6 +73,7 @@ export function parseCliArgs(argv: string[]): CliArgs | { error: string } {
     } else if (name === 'team') flags.team = value;
     else if (name === 'as') flags.as = value;
     else if (name === 'reply') flags.reply = value;
+    else if (name === 'followup') flags.followup = value.replace(/^req:/, '').trim();
     else flags.via = value.slice(0, 40);
   }
   if (flags.once && flags.for7) return { error: 'Choose --once or --for-7-days, not both.' };

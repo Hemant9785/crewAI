@@ -1,4 +1,5 @@
 import type {
+  AnswerDetails,
   Broadcast,
   Invite,
   Member,
@@ -84,11 +85,15 @@ export interface Backend {
   updateTask(teamId: string, taskId: string, patch: { status: TaskStatus; note?: string }): Promise<void>;
   subscribeTasks(teamId: string, cb: (items: Task[]) => void): Unsubscribe;
 
+  /**
+   * A question to a teammate's agent. With `parentId` it follows up an answered question of mine to the same
+   * teammate, as the next turn of that conversation (at most LIMITS.turns).
+   */
   createRequest(
     teamId: string,
-    input: { targetUid: string; targetName: string; question: string },
+    input: { targetUid: string; targetName: string; question: string; parentId?: string },
   ): Promise<ReadRequest>;
-  /** Asker only, only while pending. Appends the previous target to movedFrom. */
+  /** Asker only, only while pending, never for a follow-up. Appends the previous target to movedFrom. */
   rerouteRequest(
     teamId: string,
     requestId: string,
@@ -105,6 +110,8 @@ export interface Backend {
       answer?: string;
       agent?: string;
       error?: string;
+      /** Sources, confidence and the rest, with an answer. */
+      details?: AnswerDetails;
     },
   ): Promise<void>;
   /** Requests where I am the asker, the current target, or a previous target. */

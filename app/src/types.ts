@@ -60,6 +60,33 @@ export interface Task {
 
 export type RequestStatus = 'pending' | 'running' | 'answered' | 'declined' | 'cancelled' | 'failed';
 
+/** A file the answering agent relied on. */
+export interface AnswerSource {
+  path: string;
+  /** For example "42-60"; may be empty. */
+  lines: string;
+  why: string;
+}
+
+/** Where an answer came from, computed on the owner's laptop by crewai (not by the agent). */
+export interface AnswerRepo {
+  name: string;
+  branch: string;
+  commit: string;
+  /** Number of files with uncommitted changes; -1 when unknown. */
+  dirty: number;
+}
+
+/** The structured part of an answer. Every field is bounded; see LIMITS and the rules. */
+export interface AnswerDetails {
+  sources: AnswerSource[];
+  confidence: '' | 'high' | 'medium' | 'low';
+  notFound: string[];
+  followUps: string[];
+  refusals: string[];
+  repo: AnswerRepo | null;
+}
+
 export interface ReadRequest {
   id: string;
   askerUid: string;
@@ -74,7 +101,23 @@ export interface ReadRequest {
   movedFrom: string[];
   createdAt: number;
   updatedAt: number;
+  /** The question this follows up, or '' for the first question of a conversation. */
+  parentId: string;
+  /** The first question's id for follow-ups; '' on the first question (its own id is the conversation). */
+  conversationId: string;
+  /** 1 for the first question, then 2, 3 … up to LIMITS.turns. */
+  turn: number;
+  /** Sources, confidence and the rest; null for answers from older versions or unstructured answers. */
+  details: AnswerDetails | null;
 }
+
+/** The conversation a question belongs to. */
+export const conversationOf = (r: Pick<ReadRequest, 'id' | 'conversationId'>): string => r.conversationId || r.id;
+
+/** Follow-ups within this time of an approved answer run without asking again. */
+export const FOLLOWUP_ALLOW_MS = 30 * 60_000;
+/** After this long, a follow-up starts a new conversation instead. */
+export const CONVERSATION_MS = 24 * 3_600_000;
 
 export interface PresenceInfo {
   agent: AgentName | null;
@@ -84,7 +127,12 @@ export interface PresenceInfo {
 export const ONLINE_WINDOW_MS = 90_000;
 export const HEARTBEAT_MS = 30_000;
 export const INVITE_TTL_MS = 10 * 60_000;
-export const LIMITS = { text: 2000, answer: 8000, name: 40, error: 300, assignees: 8 } as const;
+export const LIMITS = {
+  text: 2000, answer: 8000, name: 40, error: 300, assignees: 8,
+  /** Questions in one conversation, the first included. */
+  turns: 10,
+  sources: 12, sourcePath: 300, sourceLines: 40, sourceWhy: 200, notes: 6, note: 300, followUps: 3, followUp: 200,
+} as const;
 
 /** Names are used as @mentions, so they stay simple. Spaces are not allowed. */
 export const NAME_PATTERN = /^[A-Za-z0-9_.-]{1,40}$/;

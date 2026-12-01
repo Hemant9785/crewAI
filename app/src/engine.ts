@@ -73,6 +73,7 @@ export class Engine {
     const headless = !!this.d.headless;
     this.c.set({ team, responder: headless ? false : this.responder.claim() });
     if (!headless) {
+      void this.responder.repoFacts(); // ready before the first question arrives
       this.chat.startCounting(team.id);
       await this.agents.refresh(true);
       await this.heartbeat();
@@ -198,6 +199,8 @@ export class Engine {
           return { keepDraft: !(await this.asking.askLocal(p.text)) };
         case 'read':
           return { keepDraft: !(await this.asking.read(p.target, p.question, me)) };
+        case 'more':
+          return { keepDraft: !(await this.asking.more(p.target, p.question)) };
         case 'task':
           await assignTasks(this.c.view(), p.assignees, p.text);
           return {};

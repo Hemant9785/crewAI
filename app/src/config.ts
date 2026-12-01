@@ -99,6 +99,8 @@ const MAX_PAST_TEAMS = 8;
 const DEFAULTS: Settings = { displayName: '', teamId: '', teamName: '', agent: 'auto', pastTeams: [], allowUntil: {}, answersSeenAt: {}, threadsSeen: {}, cliSeenAt: {} };
 const MAX_JOURNAL = 500;
 const MAX_APPROVALS = 50;
+/** Agent sessions behind conversations are resumed for a day, then forgotten. */
+const AGENT_SESSION_MS = 86_400_000;
 
 function writeJson(path: string, data: unknown, mode?: number): void {
   const tmp = `${path}.${process.pid}.tmp`;
@@ -252,6 +254,24 @@ export class LocalStore {
     } catch {
       return 0;
     }
+  }
+
+  /**
+   * Which agent session answered a conversation, so a follow-up can resume it. Kept on this laptop only and
+   * forgotten after a day.
+   */
+  agentSession(conversationId: string, agent: string, now = Date.now()): string {
+    const all = readJson<Record<string, { agent: string; id: string; at: number }>>(join(this.dir, 'agent-sessions.json')) ?? {};
+    const s = all[conversationId];
+    return s && s.agent === agent && now - s.at < AGENT_SESSION_MS && typeof s.id === 'string' ? s.id : '';
+  }
+  saveAgentSession(conversationId: string, agent: string, id: string, now = Date.now()): void {
+    if (!id) return;
+    const file = join(this.dir, 'agent-sessions.json');
+    const all = readJson<Record<string, { agent: string; id: string; at: number }>>(file) ?? {};
+    all[conversationId] = { agent, id, at: now };
+    const keep = Object.entries(all).filter(([, v]) => now - v.at < AGENT_SESSION_MS).sort((a, b) => b[1].at - a[1].at).slice(0, 200);
+    writeJson(file, Object.fromEntries(keep), 0o600);
   }
 
   isAlwaysAllowed(teamId: string, uid: string, now = Date.now()): boolean {

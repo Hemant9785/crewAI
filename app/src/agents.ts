@@ -1,7 +1,10 @@
 import { spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { ANSWER_SCHEMA } from './answerText.js';
+import { parseAnswer, type ParsedAnswer } from './harness.js';
 import type { AgentName, AgentPref } from './types.js';
 
 export const AGENT_ORDER: AgentName[] = ['codex', 'claude'];
@@ -16,9 +19,32 @@ export interface AgentResult {
   isolation: 'best-effort';
 }
 
+/** A teammate's question for the answering harness (see harness.ts). */
+export interface AnswerRun {
+  /** The teammate's words alone, for logs and test runners. */
+  question: string;
+  /** Trusted instructions: the harness filled in with context and policy. */
+  instructions: string;
+  /** The untrusted part: earlier turns and the question, fenced. */
+  request: string;
+  /** The agent session of this conversation to resume, or null to start one. */
+  session: { id: string } | null;
+}
+
+export interface AnswerResult extends AgentResult {
+  /** The agent session that produced this answer, for the next follow-up ('' if unknown). */
+  sessionId: string;
+  /** The structured reply, or null when the agent answered in plain text. */
+  parsed: ParsedAnswer | null;
+  resumed: boolean;
+}
+
 export interface AgentRunner {
   detect(): Promise<AgentName[]>;
+  /** Your own question about your own folder. */
   run(agent: AgentName, question: string, cwd: string, opts?: { signal?: AbortSignal; timeoutMs?: number }): Promise<AgentResult>;
+  /** A teammate's question, through the answering harness. Runners without it fall back to run(). */
+  answer?(agent: AgentName, req: AnswerRun, cwd: string, opts?: { signal?: AbortSignal; timeoutMs?: number }): Promise<AnswerResult>;
 }
 
 const WRAP = (q: string) =>
@@ -96,7 +122,7 @@ export function pickAgent(pref: AgentPref, available: AgentName[]): { agent: Age
   return { agent: first, fellBack: pref !== 'auto' && first !== null };
 }
 
-function exec(cmd: string, args: string[], input: string | null, cwd: string, timeoutMs: number, signal?: AbortSignal) {
+function exec(cmd: string, args: string[], input: string | null, cwd: string, timeoutMs: number, signal?: AbortSignal, maxStdout = MAX_OUTPUT * 4) {
   return new Promise<{ code: number | null; stdout: string; stderr: string; timedOut: boolean }>((resolve) => {
     // shell is needed on Windows for .cmd shims. All args are fixed strings, never user text.
     // A single quoted command line avoids Node's warning about args with shell:true.
@@ -147,7 +173,7 @@ function exec(cmd: string, args: string[], input: string | null, cwd: string, ti
     }, timeoutMs);
     signal?.addEventListener('abort', kill, { once: true });
     child.stdout.on('data', (d: Buffer) => {
-      if (stdout.length < MAX_OUTPUT * 4) stdout += d.toString();
+      if (stdout.length < maxStdout) stdout += d.toString();
     });
     child.stderr.on('data', (d: Buffer) => {
       if (stderr.length < 4000) stderr += d.toString();
@@ -175,6 +201,16 @@ export const realAgentRunner: AgentRunner = {
     return AGENT_ORDER.filter((a) => found.includes(a));
   },
 
+  async answer(agent, req, cwd, opts = {}) {
+    const first = await answerOnce(agent, req, cwd, opts);
+    // The agent may no longer have that session (another window, cleared history): start fresh. The request
+    // carries the earlier turns, so nothing is lost.
+    if (!first.ok && req.session && !opts.signal?.aborted && !/took too long/.test(first.text)) {
+      return answerOnce(agent, { ...req, session: null }, cwd, opts);
+    }
+    return first;
+  },
+
   async run(agent, question, cwd, opts = {}) {
     const dir = mkdtempSync(join(tmpdir(), 'crewai-'));
     const outFile = join(dir, 'answer.txt');
@@ -188,6 +224,86 @@ export const realAgentRunner: AgentRunner = {
     }
   },
 };
+
+/** Tools a Codex answer run must not have: plugins, apps, computer and browser use, and every MCP server. */
+let codexLock: { at: number; args: string[] } | null = null;
+export async function codexLockdown(): Promise<string[]> {
+  if (codexLock && Date.now() - codexLock.at < 5 * 60_000) return codexLock.args;
+  const args: string[] = [];
+  // Only switch off features this Codex knows, so an older version does not refuse to start.
+  const feats = await exec('codex', ['features', 'list'], null, process.cwd(), 10_000);
+  if (feats.code === 0) {
+    for (const f of ['plugins', 'apps', 'computer_use', 'browser_use']) {
+      if (new RegExp(`^${f}\\s`, 'm').test(feats.stdout)) args.push('--disable', f);
+    }
+  }
+  // MCP servers from the person's Codex config, switched off by name for this run only.
+  const mcp = await exec('codex', [...args, 'mcp', 'list', '--json'], null, process.cwd(), 10_000, undefined, 400_000);
+  if (mcp.code === 0) {
+    try {
+      const j = JSON.parse(mcp.stdout) as unknown;
+      const list = (Array.isArray(j) ? j : ((j as { servers?: unknown[] }).servers ?? Object.values(j as object))) as { name?: string; enabled?: boolean }[];
+      for (const srv of list) {
+        if (srv.name && srv.enabled !== false && /^[A-Za-z0-9_-]+$/.test(srv.name)) args.push('-c', `mcp_servers.${srv.name}.enabled=false`);
+      }
+    } catch {
+      /* unreadable list: run with the features switched off only */
+    }
+  }
+  codexLock = { at: Date.now(), args };
+  return args;
+}
+
+async function answerOnce(agent: AgentName, req: AnswerRun, cwd: string, opts: { signal?: AbortSignal; timeoutMs?: number }): Promise<AnswerResult> {
+  const dir = mkdtempSync(join(tmpdir(), 'crewai-'));
+  const outFile = join(dir, 'answer.json');
+  const schemaFile = join(dir, 'answer.schema.json');
+  const instrFile = join(dir, 'instructions.md');
+  const timeout = opts.timeoutMs ?? 240_000;
+  const fail = (text: string): AnswerResult => ({ ok: false, text, agent, isolation: 'best-effort', sessionId: '', parsed: null, resumed: !!req.session });
+  try {
+    if (agent === 'codex') {
+      writeFileSync(schemaFile, ANSWER_SCHEMA);
+      const lock = await codexLockdown();
+      const resume = req.session?.id ?? '';
+      const args = resume
+        ? ['exec', 'resume', '--skip-git-repo-check', '--json', '--output-schema', schemaFile, '-o', outFile, ...lock, '-c', 'sandbox_mode=read-only', resume, '-']
+        : ['exec', '--sandbox', 'read-only', '--skip-git-repo-check', '--color', 'never', '--json', '--output-schema', schemaFile, '-o', outFile, ...lock, '-'];
+      const r = await exec('codex', args, `${req.instructions}\n\n---\n\n${req.request}`, cwd, timeout, opts.signal, 400_000);
+      if (r.timedOut) return fail('The agent took too long and was stopped.');
+      const base = interpretRun(agent, r.code, '', r.stderr, readOptional(outFile));
+      if (!base.ok) return fail(base.text);
+      const sid = /"(?:thread_id|session_id|conversation_id)"\s*:\s*"([0-9a-zA-Z-]{8,})"/.exec(r.stdout)?.[1] ?? resume;
+      const parsed = parseAnswer(readOptional(outFile));
+      return { ...base, text: parsed?.answer ?? base.text, sessionId: sid, parsed, resumed: !!resume };
+    }
+    writeFileSync(instrFile, req.instructions);
+    const sid = req.session?.id ?? randomUUID();
+    const args = [
+      '-p', '--permission-mode', 'default', '--allowedTools', 'Read,Grep,Glob', '--disallowedTools', CLAUDE_DENY,
+      '--output-format', 'json', '--strict-mcp-config', '--disable-slash-commands', '--append-system-prompt-file', instrFile,
+      ...(req.session ? ['--resume', sid] : ['--session-id', sid]),
+    ];
+    const r = await exec('claude', args, req.request, cwd, timeout, opts.signal, 400_000);
+    if (r.timedOut) return fail('The agent took too long and was stopped.');
+    let text = r.stdout;
+    let session = sid;
+    try {
+      const j = JSON.parse(r.stdout) as { result?: string; is_error?: boolean; session_id?: string };
+      if (j.is_error || typeof j.result !== 'string') return fail(interpretRun(agent, 1, '', j.result ?? r.stderr).text);
+      text = j.result;
+      session = j.session_id ?? sid;
+    } catch {
+      /* not JSON: judge the raw output */
+    }
+    const base = interpretRun(agent, r.code, text, r.stderr);
+    if (!base.ok) return fail(base.text);
+    const parsed = parseAnswer(text);
+    return { ...base, text: parsed?.answer ?? base.text, sessionId: session, parsed, resumed: !!req.session };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
 
 function readOptional(path: string): string {
   try {
@@ -210,16 +326,33 @@ export function interpretRun(agent: AgentName, code: number | null, stdout: stri
 }
 
 /** Scripted runner for tests and demos. */
-export function fakeRunner(available: AgentName[], answer: (q: string, agent: AgentName) => string): AgentRunner & { calls: string[] } {
+export function fakeRunner(
+  available: AgentName[],
+  answer: (q: string, agent: AgentName) => string,
+): AgentRunner & { calls: string[]; answers: AnswerRun[] } {
   const calls: string[] = [];
+  const answers: AnswerRun[] = [];
+  let n = 0;
   return {
     calls,
+    answers,
     async detect() {
       return available;
     },
     async run(agent, question) {
       calls.push(question);
       return { ok: true, text: answer(question, agent), agent, isolation: 'best-effort' };
+    },
+    // Answers through the harness; a reply that is JSON is parsed like a real agent's.
+    async answer(agent, req) {
+      calls.push(req.question);
+      answers.push(req);
+      const text = answer(req.question, agent);
+      const parsed = parseAnswer(text);
+      return {
+        ok: true, text: parsed?.answer ?? text, agent, isolation: 'best-effort',
+        sessionId: req.session?.id ?? `fake-session-${++n}`, parsed, resumed: !!req.session,
+      };
     },
   };
 }

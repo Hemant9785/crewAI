@@ -3,7 +3,7 @@
 import { BackendError, type Backend } from './backend.js';
 import { resolveMention } from './commands.js';
 import { doneBroadcast } from './present.js';
-import type { Member, ReadRequest, Task, TaskStatus } from './types.js';
+import { CONVERSATION_MS, conversationOf, LIMITS, type Member, type ReadRequest, type Task, type TaskStatus } from './types.js';
 
 export type OpsCode =
   | 'no-team' | 'not-configured' | 'not-a-manager' | 'unknown-member' | 'ambiguous-member' | 'invalid-code'
@@ -72,4 +72,36 @@ export async function askTeammate(view: TeamView, name: string, question: string
   const m = findMember(view, name);
   if (m.uid === view.me.uid) throw new OpsError('invalid', "That's you. Ask your own agent directly.");
   return view.backend.createRequest(view.teamId, { targetUid: m.uid, targetName: m.name, question });
+}
+
+/**
+ * The answered question a follow-up continues: my latest answer from a teammate (that teammate, when named),
+ * within a day. Refuses while an earlier follow-up in that conversation is still open, and after the turn limit.
+ */
+export function followUpParent(view: Pick<TeamView, 'members' | 'me'>, requests: ReadRequest[], now: number, target?: string): ReadRequest {
+  const who = target ? findMember(view, target) : null;
+  if (who && who.uid === view.me.uid) throw new OpsError('invalid', "That's you. Ask your own agent directly.");
+  const answered = requests
+    .filter((r) => r.askerUid === view.me.uid && r.status === 'answered' && (!who || r.targetUid === who.uid) && now - r.updatedAt < CONVERSATION_MS)
+    .sort((a, b) => b.updatedAt - a.updatedAt);
+  const parent = answered[0];
+  if (!parent) {
+    throw new OpsError('not-found', who
+      ? `No answer from ${who.name} in the last day to follow up. Ask with /read @${who.name} question.`
+      : 'No answer in the last day to follow up. Ask with /read @name question.');
+  }
+  const conversation = conversationOf(parent);
+  const open = requests.find((r) => conversationOf(r) === conversation && r.askerUid === view.me.uid && (r.status === 'pending' || r.status === 'running'));
+  if (open) throw new OpsError('conflict', `Your last follow-up to ${open.targetName} is still open. Wait for it, or cancel it first.`);
+  const last = requests.filter((r) => conversationOf(r) === conversation).reduce((m, r) => Math.max(m, r.turn), 0);
+  if (last >= LIMITS.turns) throw new OpsError('invalid', `That conversation has reached ${LIMITS.turns} questions. Start a new one with /read @${parent.targetName}.`);
+  // Follow the latest answered turn, so turns stay in order.
+  return requests
+    .filter((r) => conversationOf(r) === conversation && r.status === 'answered')
+    .sort((a, b) => b.turn - a.turn)[0] ?? parent;
+}
+
+/** Ask the same teammate's agent a follow-up, as the next turn of that conversation. */
+export async function followUp(view: TeamView, parent: ReadRequest, question: string): Promise<ReadRequest> {
+  return view.backend.createRequest(view.teamId, { targetUid: parent.targetUid, targetName: parent.targetName, question, parentId: parent.id });
 }

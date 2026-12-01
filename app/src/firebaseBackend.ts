@@ -33,14 +33,17 @@ import {
   type QueryDocumentSnapshot,
   type Timestamp,
 } from 'firebase/firestore';
+import { boundDetails } from './answerDetails.js';
 import { BackendError, type Backend, type Unsubscribe } from './backend.js';
 import { parsePrUrl } from './pr.js';
 import { THREAD_LIMITS, type Thread, type ThreadKind, type ThreadMessage, type ThreadStatus, type Verdict } from './types.js';
 import type { Identity } from './config.js';
 import type { FirebaseSettings } from './firebaseConfig.js';
 import {
+  conversationOf,
   INVITE_TTL_MS,
   LIMITS,
+  type AnswerDetails,
   validName,
   type Broadcast,
   type Invite,
@@ -117,6 +120,9 @@ const toRequest = (d: QueryDocumentSnapshot | DocumentSnapshot, now: number): Re
     id: d.id, askerUid: x.askerUid, askerName: x.askerName, targetUid: x.targetUid, targetName: x.targetName,
     question: x.question, status: x.status, answer: x.answer ?? '', agent: x.agent ?? '', error: x.error ?? '',
     movedFrom: x.movedFrom ?? [], createdAt: toMs(x.createdAt, now), updatedAt: toMs(x.updatedAt, now),
+    // Questions from versions before follow-ups have none of these fields.
+    parentId: x.parentId ?? '', conversationId: x.conversationId ?? '', turn: typeof x.turn === 'number' ? x.turn : 1,
+    details: x.details ? boundDetails(x.details) : null,
   };
 };
 
@@ -482,20 +488,32 @@ export class FirebaseBackend implements Backend {
 
   async createRequest(
     teamId: string,
-    input: { targetUid: string; targetName: string; question: string },
+    input: { targetUid: string; targetName: string; question: string; parentId?: string },
   ): Promise<ReadRequest> {
     const question = input.question.trim();
     if (!question || question.length > LIMITS.text) throw new BackendError('invalid', 'Question is empty or too long.');
     return guard(async () => {
       const askerName = await this.myName(teamId);
+      let thread = { parentId: '', conversationId: '', turn: 1 };
+      if (input.parentId) {
+        // The rules check the same things; these give clear messages first.
+        const ps = await getDoc(doc(this.db, 'teams', teamId, 'requests', input.parentId));
+        if (!ps.exists()) throw new BackendError('not-found', 'That question is gone.');
+        const p = toRequest(ps, this.serverNow());
+        if (p.askerUid !== this.uid) throw new BackendError('permission-denied', 'You can only follow up your own questions.');
+        if (p.targetUid !== input.targetUid) throw new BackendError('invalid', `A follow-up goes to ${p.targetName}, who answered the question.`);
+        if (p.status !== 'answered') throw new BackendError('conflict', 'You can follow up only an answered question.');
+        if (p.turn + 1 > LIMITS.turns) throw new BackendError('invalid', `A conversation has at most ${LIMITS.turns} questions. Start a new one with /read.`);
+        thread = { parentId: p.id, conversationId: conversationOf(p), turn: p.turn + 1 };
+      }
       const ref = doc(collection(this.db, 'teams', teamId, 'requests'));
       const now = this.serverNow();
       const r = {
         askerUid: this.uid, askerName, targetUid: input.targetUid, targetName: input.targetName, question,
-        status: 'pending', answer: '', agent: '', error: '', movedFrom: [] as string[],
+        status: 'pending', answer: '', agent: '', error: '', movedFrom: [] as string[], ...thread,
       };
       await setDoc(ref, { ...r, createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
-      return { id: ref.id, ...r, createdAt: now, updatedAt: now } as ReadRequest;
+      return { id: ref.id, ...r, createdAt: now, updatedAt: now, details: null } as ReadRequest;
     });
   }
 
@@ -507,6 +525,7 @@ export class FirebaseBackend implements Backend {
         if (!s.exists()) throw new BackendError('not-found', 'Question not found.');
         const x = s.data() as DocumentData;
         if (x.status !== 'pending') throw new BackendError('conflict', 'That question is already being answered.');
+        if (x.parentId) throw new BackendError('invalid', 'A follow-up stays with the person who answered. Ask someone else with /read.');
         if (x.targetUid === target.uid) return;
         tx.update(ref, {
           targetUid: target.uid, targetName: target.name,
@@ -529,9 +548,10 @@ export class FirebaseBackend implements Backend {
   async respondRequest(
     teamId: string,
     requestId: string,
-    patch: { status: 'running' | 'answered' | 'declined' | 'failed'; answer?: string; agent?: string; error?: string },
+    patch: { status: 'running' | 'answered' | 'declined' | 'failed'; answer?: string; agent?: string; error?: string; details?: AnswerDetails },
   ): Promise<void> {
     const data: DocumentData = { status: patch.status, updatedAt: serverTimestamp() };
+    if (patch.details !== undefined) data.details = boundDetails(patch.details);
     if (patch.answer !== undefined) data.answer = patch.answer.slice(0, LIMITS.answer);
     if (patch.agent !== undefined) data.agent = patch.agent.slice(0, 20);
     if (patch.error !== undefined) data.error = patch.error.slice(0, LIMITS.error);

@@ -199,6 +199,31 @@ describe('crewai command: inbox and approvals', () => {
     expect((await priya.cli(`approve ${item.id}`)).json).toMatchObject({ error: 'gone' });
   });
 
+  it('follows up with more or read --followup, as numbered turns of one conversation', async () => {
+    const { hemant, priya, item } = await asked();
+    await priya.cli(`approve ${item.id}`);
+    const first = ((await hemant.cli('requests --json')).json.requests as { id: string }[])[0]!;
+    expect(first).toMatchObject({ turn: 1, followsUp: null, conversation: first.id, status: 'answered' });
+    const answered = await hemant.cli(`request ${first.id}`);
+    expect(answered.text).toContain(`crewai read --followup ${first.id}`);
+
+    const more = await hemant.cli('more @priya "And when does it expire?" --json');
+    expect(more.json).toMatchObject({ ok: true, request: { turn: 2, followsUp: first.id, conversation: first.id, status: 'pending', target: 'Priya' } });
+    // A follow-up that is still open blocks the next one.
+    expect((await hemant.cli('more "And then?" --json')).json).toMatchObject({ ok: false, error: 'conflict' });
+    const second = (more.json.request as { id: string }).id;
+    const inbox = (await priya.cli('inbox --json')).json.items as { id: string; type: string }[];
+    expect(inbox).toEqual([expect.objectContaining({ id: `req:${second}`, type: 'approval', summary: expect.stringContaining('Hemant follows up (question 2) about webapp') })]);
+    await priya.cli(`approve req:${second}`);
+
+    const third = await hemant.cli(`read --followup ${second} "Who calls refresh?" --json`);
+    expect(third.json).toMatchObject({ ok: true, request: { turn: 3, followsUp: second, conversation: first.id } });
+    // Only my own answered questions can be followed up.
+    expect((await priya.cli(`read --followup ${second} "mine?" --json`)).json).toMatchObject({ ok: false });
+    expect((await hemant.cli(`read --followup ${(third.json.request as { id: string }).id} "too soon" --json`)).json).toMatchObject({ ok: false, error: 'conflict' });
+    expect((await hemant.cli('read --followup nope "x" --json')).json).toMatchObject({ ok: false, error: 'gone' });
+  });
+
   it('hands the approval to the open window, which answers once and clears its card', async () => {
     const { hemant, priya, item } = await asked();
     const win = await priya.window();

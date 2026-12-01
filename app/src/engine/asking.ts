@@ -1,5 +1,5 @@
 import { basename } from 'node:path';
-import { askTeammate, findMember } from '../ops.js';
+import { askTeammate, findMember, followUp, followUpParent } from '../ops.js';
 import { isOnline, type Member } from '../types.js';
 import type { AgentControl } from './agentControl.js';
 import type { EngineCore } from './core.js';
@@ -36,6 +36,15 @@ export class Asking {
     if (who.uid === me.uid) return this.askLocal(question, `/read ${question}`);
     this.c.echo(`/read @${who.name} ${question}`);
     await askTeammate(this.c.view(), who.name, question);
+    return true;
+  }
+
+  /** `/more`: a follow-up to my latest answer (from that teammate, if named). */
+  async more(target: string | undefined, question: string): Promise<boolean> {
+    const view = this.c.view();
+    const parent = followUpParent(view, this.c.state.requests, this.c.now(), target);
+    this.c.echo(`/more @${parent.targetName} ${question}`);
+    await followUp(view, parent, question);
     return true;
   }
 

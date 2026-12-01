@@ -24,6 +24,35 @@ service cloud.firestore {
     function okText(v, max) { return v is string && v.size() > 0 && v.size() <= max; }
     function okName(v) { return v is string && v.matches('^[A-Za-z0-9_.-]{1,40}$'); }
     function changed(keys) { return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys); }
+    function requestPath(teamId, id) { return /databases/$(database)/documents/teams/$(teamId)/requests/$(id); }
+
+    // The first question of a conversation. Versions before follow-ups write none of these fields.
+    function firstTurn(d) {
+      return d.get('parentId', '') == '' && d.get('conversationId', '') == '' && d.get('turn', 1) == 1;
+    }
+    // A follow-up: my own answered question to the same person, the next turn, at most 10 turns.
+    function followUpOk(teamId, d) {
+      let p = get(requestPath(teamId, d.parentId)).data;
+      let conv = p.get('conversationId', '');
+      return d.parentId is string && d.parentId != ''
+        && p.askerUid == request.auth.uid
+        && p.targetUid == d.targetUid
+        && p.status == 'answered'
+        && d.turn is int && d.turn == p.get('turn', 1) + 1 && d.turn <= 10
+        && ((conv == '' && d.conversationId == d.parentId) || (conv != '' && d.conversationId == conv));
+    }
+    function strList(v, count, max) {
+      return v is list && v.size() <= count && (v.size() == 0 || v[0] is string && v[0].size() <= max);
+    }
+    // Sources, confidence and the rest of an answer. Content is bounded by the app; these are the hard limits.
+    function detailsOk(d) {
+      return d is map
+        && d.keys().hasOnly(['sources', 'confidence', 'notFound', 'followUps', 'refusals', 'repo'])
+        && d.sources is list && d.sources.size() <= 12
+        && d.confidence in ['', 'high', 'medium', 'low']
+        && strList(d.notFound, 6, 300) && strList(d.followUps, 3, 200) && strList(d.refusals, 6, 300)
+        && (d.repo == null || (d.repo is map && d.repo.keys().hasOnly(['name', 'branch', 'commit', 'dirty'])));
+    }
     function serverTime(v) { return v == request.time; }
 
     function inviteOk(teamId, code) {
@@ -279,7 +308,8 @@ service cloud.firestore {
               || resource.data.targetUid == request.auth.uid
               || request.auth.uid in resource.data.movedFrom);
         allow create: if isMember(teamId)
-          && request.resource.data.keys().hasOnly(['askerUid', 'askerName', 'targetUid', 'targetName', 'question', 'status', 'answer', 'agent', 'error', 'movedFrom', 'createdAt', 'updatedAt'])
+          && request.resource.data.keys().hasOnly(['askerUid', 'askerName', 'targetUid', 'targetName', 'question', 'status', 'answer', 'agent', 'error', 'movedFrom', 'createdAt', 'updatedAt', 'parentId', 'conversationId', 'turn'])
+          && (firstTurn(request.resource.data) || followUpOk(teamId, request.resource.data))
           && request.resource.data.askerUid == request.auth.uid
           && request.resource.data.askerName == me(teamId).name
           && exists(memberPath(teamId, request.resource.data.targetUid))
@@ -296,6 +326,7 @@ service cloud.firestore {
           // asker moves a still-pending question to someone else
           (resource.data.askerUid == request.auth.uid
             && resource.data.status == 'pending'
+            && resource.data.get('parentId', '') == ''
             && changed(['targetUid', 'targetName', 'movedFrom', 'updatedAt'])
             && exists(memberPath(teamId, request.resource.data.targetUid))
             && get(memberPath(teamId, request.resource.data.targetUid)).data.name == request.resource.data.targetName
@@ -310,8 +341,9 @@ service cloud.firestore {
           // current target consents, answers, declines or fails
           (resource.data.targetUid == request.auth.uid
             && resource.data.status in ['pending', 'running']
-            && changed(['status', 'answer', 'agent', 'error', 'updatedAt'])
+            && changed(['status', 'answer', 'agent', 'error', 'updatedAt', 'details'])
             && request.resource.data.status in ['running', 'answered', 'declined', 'failed']
+            && (!('details' in request.resource.data) || detailsOk(request.resource.data.details))
             && (request.resource.data.status != 'running' || resource.data.status == 'pending')
             && request.resource.data.answer is string && request.resource.data.answer.size() <= 8000
             && request.resource.data.agent is string && request.resource.data.agent.size() <= 20

@@ -120,6 +120,38 @@ describe('firestore rules: invites, names and server times', () => {
     expect(await denied(setDoc(ref, { fromUid: boss.uid, fromName: 'Boss', text: 'pinned', createdAt: Date.now() + 86_400_000 }))).toBe('denied');
   });
 
+  it('checks follow-ups and answer details on the server, whatever the client sends', async () => {
+    const boss = await connect();
+    const team = await boss.createTeam('Acme', 'Boss');
+    const ann = await connect();
+    await ann.joinTeam((await boss.createInvite(team.id)).code, 'Ann');
+    const col = collection(db(boss), 'teams', team.id, 'requests');
+    const base = {
+      askerUid: boss.uid, askerName: 'Boss', targetUid: ann.uid, targetName: 'Ann', question: 'q', status: 'pending',
+      answer: '', agent: '', error: '', movedFrom: [], createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    };
+    // A question written the way 0.5 writes it (no follow-up fields) is still accepted.
+    const old = doc(col);
+    expect(await denied(setDoc(old, base))).toBe('ok');
+    const p = await boss.createRequest(team.id, { targetUid: ann.uid, targetName: 'Ann', question: 'first' });
+    // Not answered yet.
+    expect(await denied(setDoc(doc(col), { ...base, parentId: p.id, conversationId: p.id, turn: 2 }))).toBe('denied');
+    await ann.respondRequest(team.id, p.id, { status: 'answered', answer: 'a' });
+    // Wrong conversation, skipped turn, or posing as the first turn of an existing conversation.
+    expect(await denied(setDoc(doc(col), { ...base, parentId: p.id, conversationId: 'forged', turn: 2 }))).toBe('denied');
+    expect(await denied(setDoc(doc(col), { ...base, parentId: p.id, conversationId: p.id, turn: 5 }))).toBe('denied');
+    expect(await denied(setDoc(doc(col), { ...base, parentId: '', conversationId: p.id, turn: 1 }))).toBe('denied');
+    const ok = doc(col);
+    expect(await denied(setDoc(ok, { ...base, parentId: p.id, conversationId: p.id, turn: 2 }))).toBe('ok');
+    // A follow-up cannot be moved to someone else.
+    expect(await denied(updateDoc(ok, { targetUid: boss.uid, targetName: 'Boss', movedFrom: [ann.uid], updatedAt: serverTimestamp() }))).toBe('denied');
+    // Details: only known keys and bounded lists, written only by the target.
+    const details = { sources: [], confidence: 'high', notFound: [], followUps: [], refusals: [], repo: null };
+    expect(await denied(updateDoc(doc(db(ann), 'teams', team.id, 'requests', ok.id), { status: 'answered', answer: 'x', details: { ...details, extra: 'x' }, updatedAt: serverTimestamp() }))).toBe('denied');
+    expect(await denied(updateDoc(doc(db(ann), 'teams', team.id, 'requests', ok.id), { status: 'answered', answer: 'x', details: { ...details, confidence: 'certain' }, updatedAt: serverTimestamp() }))).toBe('denied');
+    expect(await denied(updateDoc(doc(db(ann), 'teams', team.id, 'requests', ok.id), { status: 'answered', answer: 'x', details, updatedAt: serverTimestamp() }))).toBe('ok');
+  });
+
   it('reissues a code once it has been used', async () => {
     const boss = await connect();
     const team = await boss.createTeam('Acme', 'Boss');

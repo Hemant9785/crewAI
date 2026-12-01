@@ -207,6 +207,77 @@ export function runContract(label: string, make: () => Promise<Harness> | Harnes
       await h.done?.();
     });
 
+    it('follows up an answered question as the next turn of one conversation, with answer details', async () => {
+      const { team, join, boss, h } = await setup();
+      const ann = await join('Ann');
+      const r1 = await boss.createRequest(team.id, { targetUid: ann.uid, targetName: 'Ann', question: 'how does auth work?' });
+      expect(r1).toMatchObject({ parentId: '', conversationId: '', turn: 1, details: null });
+      await ann.respondRequest(team.id, r1.id, {
+        status: 'answered', answer: 'tokens', agent: 'codex',
+        details: {
+          sources: [{ path: 'src/auth.ts', lines: '10-20', why: 'refresh' }, { path: '../../etc/passwd', lines: '', why: 'outside' }],
+          confidence: 'high', notFound: [], followUps: ['what about logout?'], refusals: ['declined to print .env'],
+          repo: { name: 'api', branch: 'main', commit: 'a1b2c3d', dirty: 2 },
+        },
+      });
+      const seen = await first<ReadRequest[]>((cb) => boss.subscribeRequests(team.id, cb), (v) => v.some((x) => x.id === r1.id && x.status === 'answered'));
+      const answered = seen.find((x) => x.id === r1.id)!;
+      // Paths outside the repository are dropped before they are stored.
+      expect(answered.details?.sources).toEqual([{ path: 'src/auth.ts', lines: '10-20', why: 'refresh' }]);
+      expect(answered.details).toMatchObject({ confidence: 'high', refusals: ['declined to print .env'], repo: { branch: 'main', dirty: 2 } });
+
+      const r2 = await boss.createRequest(team.id, { targetUid: ann.uid, targetName: 'Ann', question: 'and logout?', parentId: r1.id });
+      expect(r2).toMatchObject({ parentId: r1.id, conversationId: r1.id, turn: 2 });
+      await ann.respondRequest(team.id, r2.id, { status: 'answered', answer: 'clears it' });
+      await first<ReadRequest[]>((cb) => boss.subscribeRequests(team.id, cb), (v) => v.some((x) => x.id === r2.id && x.status === 'answered'));
+      const r3 = await boss.createRequest(team.id, { targetUid: ann.uid, targetName: 'Ann', question: 'and expiry?', parentId: r2.id });
+      expect(r3).toMatchObject({ parentId: r2.id, conversationId: r1.id, turn: 3 });
+      const annSees = await first<ReadRequest[]>((cb) => ann.subscribeRequests(team.id, cb), (v) => v.some((x) => x.id === r3.id));
+      expect(annSees.find((x) => x.id === r3.id)).toMatchObject({ conversationId: r1.id, turn: 3 });
+      await h.done?.();
+    });
+
+    it('refuses follow-ups by someone else, to someone else, to unanswered questions, and moving one', async () => {
+      const { team, join, boss, h } = await setup();
+      const ann = await join('Ann');
+      const bob = await join('Bob');
+      const r1 = await boss.createRequest(team.id, { targetUid: ann.uid, targetName: 'Ann', question: 'q1' });
+      // Not answered yet.
+      expect(await code(boss.createRequest(team.id, { targetUid: ann.uid, targetName: 'Ann', question: 'q2', parentId: r1.id }))).not.toBe('ok');
+      await ann.respondRequest(team.id, r1.id, { status: 'answered', answer: 'a1' });
+      await first<ReadRequest[]>((cb) => boss.subscribeRequests(team.id, cb), (v) => v.some((x) => x.id === r1.id && x.status === 'answered'));
+      // Bob cannot follow up Boss's question, and a follow-up cannot go to someone other than Ann.
+      expect(await code(bob.createRequest(team.id, { targetUid: ann.uid, targetName: 'Ann', question: 'mine?', parentId: r1.id }))).not.toBe('ok');
+      expect(await code(boss.createRequest(team.id, { targetUid: bob.uid, targetName: 'Bob', question: 'q2', parentId: r1.id }))).not.toBe('ok');
+      expect(await code(boss.createRequest(team.id, { targetUid: ann.uid, targetName: 'Ann', question: 'q2', parentId: 'no-such-question' }))).not.toBe('ok');
+      const r2 = await boss.createRequest(team.id, { targetUid: ann.uid, targetName: 'Ann', question: 'q2', parentId: r1.id });
+      expect(await code(boss.rerouteRequest(team.id, r2.id, { uid: bob.uid, name: 'Bob' }))).not.toBe('ok');
+      // A declined question cannot be followed up.
+      await ann.respondRequest(team.id, r2.id, { status: 'declined' });
+      await first<ReadRequest[]>((cb) => boss.subscribeRequests(team.id, cb), (v) => v.some((x) => x.id === r2.id && x.status === 'declined'));
+      expect(await code(boss.createRequest(team.id, { targetUid: ann.uid, targetName: 'Ann', question: 'q3', parentId: r2.id }))).not.toBe('ok');
+      // Only the target attaches details.
+      const r3 = await boss.createRequest(team.id, { targetUid: ann.uid, targetName: 'Ann', question: 'q3' });
+      expect(await code(boss.respondRequest(team.id, r3.id, { status: 'answered', answer: 'x', details: { sources: [], confidence: 'high', notFound: [], followUps: [], refusals: [], repo: null } }))).not.toBe('ok');
+      await h.done?.();
+    });
+
+    it('limits a conversation to ten questions', async () => {
+      const { team, join, boss, h } = await setup();
+      const ann = await join('Ann');
+      let prev = await boss.createRequest(team.id, { targetUid: ann.uid, targetName: 'Ann', question: 'q1' });
+      for (let turn = 2; turn <= 11; turn++) {
+        await ann.respondRequest(team.id, prev.id, { status: 'answered', answer: `a${turn - 1}` });
+        const id = prev.id;
+        await first<ReadRequest[]>((cb) => boss.subscribeRequests(team.id, cb), (v) => v.some((x) => x.id === id && x.status === 'answered'));
+        const next = boss.createRequest(team.id, { targetUid: ann.uid, targetName: 'Ann', question: `q${turn}`, parentId: prev.id });
+        if (turn <= 10) prev = await next;
+        else expect(await code(next)).not.toBe('ok');
+      }
+      expect(prev.turn).toBe(10);
+      await h.done?.();
+    }, 60_000);
+
     it('hides a question from uninvolved teammates', async () => {
       const { team, join, boss, h } = await setup();
       const ann = await join('Ann');

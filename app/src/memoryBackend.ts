@@ -1,9 +1,12 @@
 import { randomInt, randomUUID } from 'node:crypto';
+import { boundDetails } from './answerDetails.js';
 import { BackendError, type Backend, type Unsubscribe } from './backend.js';
 import {
+  conversationOf,
   INVITE_TTL_MS,
   validName,
   LIMITS,
+  type AnswerDetails,
   type Broadcast,
   type Invite,
   type Member,
@@ -309,16 +312,28 @@ class MemoryBackend implements Backend {
 
   async createRequest(
     teamId: string,
-    input: { targetUid: string; targetName: string; question: string },
+    input: { targetUid: string; targetName: string; question: string; parentId?: string },
   ): Promise<ReadRequest> {
     const me = this.requireMember(teamId);
-    if (!this.member(teamId, input.targetUid)) throw new BackendError('invalid', `${input.targetName} is not in this team.`);
+    const target = this.member(teamId, input.targetUid);
+    if (!target || target.name !== input.targetName) throw new BackendError('invalid', `${input.targetName} is not in this team.`);
+    let thread = { parentId: '', conversationId: '', turn: 1 };
+    if (input.parentId) {
+      // Same rules as firestore.rules: my own answered question to the same person, the next turn, within the limit.
+      const p = this.s.requests.get(teamId)?.find((x) => x.id === input.parentId);
+      if (!p || p.askerUid !== this.uid) throw new BackendError('permission-denied', 'You can only follow up your own questions.');
+      if (p.targetUid !== input.targetUid) throw new BackendError('invalid', `A follow-up goes to ${p.targetName}, who answered the question.`);
+      if (p.status !== 'answered') throw new BackendError('conflict', 'You can follow up only an answered question.');
+      if (p.turn + 1 > LIMITS.turns) throw new BackendError('invalid', `A conversation has at most ${LIMITS.turns} questions. Start a new one with /read.`);
+      thread = { parentId: p.id, conversationId: conversationOf(p), turn: p.turn + 1 };
+    }
     const now = this.s.now();
     const r: ReadRequest = {
       id: randomUUID(), askerUid: this.uid, askerName: me.name,
       targetUid: input.targetUid, targetName: input.targetName,
       question: bounded(input.question, LIMITS.text, 'Question'),
       status: 'pending', answer: '', agent: '', error: '', movedFrom: [], createdAt: now, updatedAt: now,
+      ...thread, details: null,
     };
     const list = this.s.requests.get(teamId) ?? [];
     list.push(r);
@@ -338,6 +353,7 @@ class MemoryBackend implements Backend {
     const r = this.req(teamId, id);
     if (r.askerUid !== this.uid) throw new BackendError('permission-denied', 'Only the asker can move a question.');
     if (r.status !== 'pending') throw new BackendError('conflict', "That question is already being answered.");
+    if (r.parentId) throw new BackendError('invalid', 'A follow-up stays with the person who answered. Ask someone else with /read.');
     if (!this.member(teamId, target.uid)) throw new BackendError('invalid', `${target.name} is not in this team.`);
     if (target.uid === r.targetUid) return;
     r.movedFrom = [...r.movedFrom, r.targetUid];
@@ -359,7 +375,7 @@ class MemoryBackend implements Backend {
   async respondRequest(
     teamId: string,
     id: string,
-    patch: { status: 'running' | 'answered' | 'declined' | 'failed'; answer?: string; agent?: string; error?: string },
+    patch: { status: 'running' | 'answered' | 'declined' | 'failed'; answer?: string; agent?: string; error?: string; details?: AnswerDetails },
   ): Promise<void> {
     const r = this.req(teamId, id);
     if (r.targetUid !== this.uid) throw new BackendError('permission-denied', "This question isn't yours to answer.");
@@ -369,6 +385,7 @@ class MemoryBackend implements Backend {
     if (patch.answer !== undefined) r.answer = patch.answer.slice(0, LIMITS.answer);
     if (patch.agent !== undefined) r.agent = patch.agent.slice(0, 20);
     if (patch.error !== undefined) r.error = patch.error.slice(0, LIMITS.error);
+    if (patch.details !== undefined) r.details = boundDetails(patch.details);
     r.updatedAt = this.s.now();
     this.s.changed();
   }

@@ -8,6 +8,7 @@ export interface CommandInfo {
 
 export const COMMANDS: CommandInfo[] = [
   { name: 'read', usage: '/read [@name] question', desc: 'ask a project (add @name for a teammate)' },
+  { name: 'more', usage: '/more [@name] question', desc: 'follow up the last answer from a teammate' },
   { name: 'task', usage: '/task @name… what to do', desc: 'assign work to one or more people' },
   { name: 'broadcast', usage: '/broadcast message', desc: 'message the whole team' },
   { name: 'tasks', usage: '/tasks', desc: 'open the task board' },
@@ -25,6 +26,8 @@ export const COMMANDS: CommandInfo[] = [
 
 export type Parsed =
   | { kind: 'read'; question: string; target?: string }
+  /** A follow-up to my latest answered question (to that teammate, if named). */
+  | { kind: 'more'; question: string; target?: string }
   | { kind: 'task'; assignees: string[]; text: string }
   | { kind: 'broadcast'; text: string }
   | { kind: 'tasks' }
@@ -63,6 +66,13 @@ export function parseInput(raw: string): Parsed {
       const question = rest.replace(WORD_MENTION, '$1').replace(/\s+/g, ' ').trim();
       if (!question) return { kind: 'error', message: 'Add a question after /read.' };
       return { kind: 'read', question, target: mentions[0] };
+    }
+    case 'more': {
+      // Only a leading @name picks the teammate, so the question itself may mention @things.
+      const lead = /^@([\w.-]+)(?:\s+|$)([\s\S]*)$/.exec(rest);
+      const question = (lead ? lead[2]! : rest).replace(/\s+/g, ' ').trim();
+      if (!question) return { kind: 'error', message: 'Add your follow-up after /more, for example /more what about logout?' };
+      return { kind: 'more', question, target: lead?.[1] };
     }
     case 'task': {
       const lead = /^((?:@[\w.-]+(?:\s+|$))+)([\s\S]*)$/.exec(rest);

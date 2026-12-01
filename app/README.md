@@ -39,7 +39,8 @@ extracted runtime files but keeps your identity, settings and chat history in `~
 |---|---|
 | plain text | asks your own agent about this folder |
 | `/read question` | same, explicit |
-| `/read @name question` | asks that teammate's agent about their folder (they approve first) |
+| `/read @name question` | asks that teammate's agent about their folder (they approve first). The answer shows its sources, confidence and the branch and commit it came from |
+| `/more [@name] question` | follows up your latest answer (from that teammate) within a day; up to 10 questions per conversation. Within 30 minutes of an approved answer it runs without asking again |
 | `/task @a @b what to do` | one task per person; marking one done broadcasts it |
 | `/broadcast message` | message to everyone |
 | `/tasks` | task board: s start, d done, h need help, x cancel, f ask a follow-up, t follow-ups |
@@ -70,7 +71,7 @@ The same team can be driven from a coding agent in plain language ("check my inb
 | `crewai invite` | a one-time code (managers) |
 | `crewai team promote @x --yes`, `team remove @x --yes`, `team leave --yes` | need `--yes` |
 | `crewai task @a @b <text>`, `task start\|done\|help\|cancel T-4 [note]`, `tasks [--all\|--open]` | tasks |
-| `crewai broadcast <text>`, `read @name <question> [--wait <s>]`, `requests`, `request <id>\|cancel <id>\|move <id> @name` | messages and questions |
+| `crewai broadcast <text>`, `read @name <question> [--wait <s>]`, `more [@name] <question>`, `read --followup <id> <question>`, `requests`, `request <id>\|cancel <id>\|move <id> @name` | messages, questions and follow-ups |
 | `crewai followup T-4 [@name] <text>`, `review <link> @name <text>`, `threads`, `thread <id> [--reply <text>] [--verdict approved\|changes\|comment]` | private conversations |
 | `crewai feed` | what changed since the command last looked (its own place; the window's "seen" marks are untouched) |
 
@@ -119,5 +120,25 @@ npm run test:live      # same contract against YOUR Firebase project in ~/.crewa
 - Sign-in is a per-device account. Google/Microsoft sign-in is not built yet.
 - 6-digit invite codes: each device account may try one code every two seconds, and claiming a code is only possible while joining. Someone with many accounts can still guess faster; add Firebase App Check before a public launch.
 - Presence is a 30-second heartbeat; "online" means seen in the last 90 seconds. Event times are server times, and the app estimates the server clock at sign-in, so a wrong laptop clock no longer hides messages.
-- Plain-text questions are independent; the agent does not remember earlier ones.
+- Plain-text questions to your own agent are independent; the agent does not remember earlier ones. Questions to a teammate's agent can be followed up with `/more`.
+
+## How a teammate's agent answers
+
+A teammate's question runs through the answering harness (`skill/responder/ANSWER.md`, embedded at build time):
+the agent is told who is asking, which repository, branch and commit (read by crewai with `git`), the policy (word limit,
+short code quotes only, paths it must not read such as `.env` and key files) and any notes in `.crewai/answer.md` in the
+repository. The question itself is fenced and marked as untrusted. The agent replies with JSON matching
+`skill/responder/answer.schema.json` (answer, sources, confidence, not found, follow-up suggestions, refusals); a plain
+text reply is still accepted.
+
+- Codex runs `codex exec --sandbox read-only --output-schema …` with plugins, apps, computer use and browser use switched
+  off and every MCP server from your Codex config disabled for that run. Claude Code runs with `Read,Grep,Glob` only,
+  `--strict-mcp-config` (no MCP servers) and `--disable-slash-commands` (no skills).
+- Follow-ups resume the same agent session when it still exists (Claude `--resume`, `codex exec resume`); otherwise
+  the earlier turns are sent as text. Which session belongs to which conversation is kept in `~/.crewai/agent-sessions.json`
+  for a day and never shared.
+- crewai refuses to answer from a home folder or a drive root. Sources outside the repository or on the deny list are
+  dropped, and secret-looking values are removed from every field before the answer is sent.
+- This is still best effort: the agent is not in an operating-system sandbox, and Codex's read-only sandbox blocks
+  writes but not reads outside the folder.
 - Firebase can read team data (questions, answers, tasks, messages). Do not put secrets in them.

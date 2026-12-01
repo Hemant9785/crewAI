@@ -36,7 +36,7 @@ export function buildInbox(d: InboxInput, threadsSeen: Record<string, number>, h
     if (r.targetUid !== me.uid || r.status !== 'pending' || handled.has(r.id)) continue;
     out.push({
       id: `req:${r.id}`, type: 'approval', from: r.askerName, text: r.question, at: r.createdAt,
-      summary: `Approval — ${r.askerName} asks about ${me.project || 'your project'}: "${clip(r.question, 160)}"`,
+      summary: `Approval — ${r.askerName} ${r.parentId ? `follows up (question ${r.turn}) about` : 'asks about'} ${me.project || 'your project'}: "${clip(r.question, 160)}"`,
       actions: ['approve', 'decline'], project: me.project,
     });
   }

@@ -1,4 +1,5 @@
 // Words shared by the chat window and the `crewai` command, so both describe the same records the same way.
+import { repoLabel, sourceLabel } from './answerDetails.js';
 import type { EntryKind } from './config.js';
 import { ago, clip, formatCode } from './format.js';
 import { threadEntries } from './threads.js';
@@ -53,7 +54,21 @@ export function teamLine(t: MyTeam, ownerUid: string, current: boolean): string 
 
 /** "Priya's codex" for an answer, with where it came from. */
 export function answerHeader(r: ReadRequest): { who: string; meta: string } {
-  return { who: `${r.targetName}'s ${r.agent || 'agent'}`, meta: `answered from ${r.targetName}'s laptop` };
+  const d = r.details;
+  const where = [`answered from ${r.targetName}'s laptop`, repoLabel(d?.repo ?? null), d?.confidence ? `${d.confidence} confidence` : '']
+    .filter(Boolean).join(' · ');
+  return { who: `${r.targetName}'s ${r.agent || 'agent'}${r.turn > 1 ? ` · follow-up ${r.turn - 1}` : ''}`, meta: where };
+}
+
+/** The lines under an answer: where it came from, the files it rests on, what was declined, what to ask next. */
+export function answerMeta(r: ReadRequest): string {
+  const d = r.details;
+  const lines = [answerHeader(r).meta];
+  if (d?.sources.length) lines.push(`Sources: ${d.sources.map(sourceLabel).join(', ')}`);
+  if (d?.notFound.length) lines.push(`Not in this repository: ${d.notFound.join(' · ')}`);
+  if (d?.refusals.length) lines.push(`Declined: ${d.refusals.join(' · ')}`);
+  if (d?.followUps.length) lines.push(`Follow up: /more @${r.targetName} ${d.followUps[0]}`);
+  return lines.join('\n');
 }
 
 /** "via Claude Code" for things done through the `crewai` command. */
@@ -119,7 +134,7 @@ export function teamEvents(d: TeamData, me: Member, since: number, answersSince 
       if (outcome && r.updatedAt >= answersSince) newestAnswer = Math.max(newestAnswer, r.updatedAt);
       if (r.status === 'answered' && r.updatedAt >= answersSince) {
         const h = answerHeader(r);
-        fresh.push({ at: r.updatedAt, kind: 'agent', who: h.who, text: r.answer, key: `ra:${r.id}`, meta: h.meta });
+        fresh.push({ at: r.updatedAt, kind: 'agent', who: h.who, text: r.answer, key: `ra:${r.id}`, meta: answerMeta(r) });
       } else if (r.status === 'declined' && r.updatedAt >= answersSince) {
         fresh.push({ at: r.updatedAt, kind: 'system', who: '', text: `${r.targetName} declined your question.`, key: `rd:${r.id}` });
       } else if (r.status === 'failed' && r.updatedAt >= answersSince) {

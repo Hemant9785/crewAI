@@ -46,11 +46,11 @@ export function AttentionCard({
     return (
       <Box flexDirection="column" {...frame}>
         {narrow ? (
-          <Text bold color={theme.warn} wrap="wrap">{r.askerName} asks about your project</Text>
+          <Text bold color={theme.warn} wrap="wrap">{r.askerName} {r.parentId ? 'follows up on your earlier answer' : 'asks about your project'}</Text>
         ) : (
           <Text wrap="wrap">
             <Pill color={theme.warn}>APPROVAL</Pill>
-            <Text bold> {r.askerName} asks about your project</Text>
+            <Text bold> {r.askerName} {r.parentId ? 'follows up on your earlier answer' : 'asks about your project'}</Text>
           </Text>
         )}
         <Box borderStyle="single" borderColor={theme.border} borderTop={false} borderRight={false} borderBottom={false} paddingLeft={1} marginY={narrow ? 0 : 1}>

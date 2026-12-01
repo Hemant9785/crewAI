@@ -10,10 +10,10 @@ import type { LocalStore } from './config.js';
 import { Engine } from './engine.js';
 import { clip, formatCode } from './format.js';
 import { buildInbox } from './inbox.js';
-import { askTeammate, assignTasks, changeTask, findMember, findTask, OpsError, toOpsError, type TeamView } from './ops.js';
-import { answerHeader, inviteLine, memberLine, STATUS_LABEL, taskLine, teamEvents, teamLine } from './present.js';
+import { askTeammate, assignTasks, changeTask, findMember, findTask, followUp, followUpParent, OpsError, toOpsError, type TeamView } from './ops.js';
+import { answerHeader, answerMeta, inviteLine, memberLine, STATUS_LABEL, taskLine, teamEvents, teamLine } from './present.js';
 import { startFollowup, startReview, threadLabel, unreadThreads } from './threads.js';
-import { isOnline, TERMINAL_REQUEST, type Member, type MyTeam, type ReadRequest, type Task, type TaskStatus, type Team, type Thread } from './types.js';
+import { conversationOf, isOnline, TERMINAL_REQUEST, type Member, type MyTeam, type ReadRequest, type Task, type TaskStatus, type Team, type Thread } from './types.js';
 import { visibleTasks } from './ui/tasklist.js';
 
 export interface CliDeps {
@@ -50,6 +50,7 @@ const USAGE = `crewai commands (add --json for machine-readable output):
   crewai task @a @b <what to do>        crewai task start|done|help|cancel T-4 [note]
   crewai tasks [--all|--open]           crewai broadcast <message>
   crewai read @name <question> [--wait <s>]   crewai requests   crewai request <id> | cancel <id> | move <id> @name
+  crewai more [@name] <question>        follow up your latest answer (or: crewai read --followup <id> <question>)
   crewai followup T-4 [@name] <question>      crewai review <https link> @name <comments>
   crewai threads    crewai thread <id> [--reply <text>] [--verdict approved|changes|comment]
   crewai feed                           what changed since you last ran it
@@ -70,7 +71,11 @@ const taskJson = (t: Task) => ({
 });
 const requestJson = (r: ReadRequest) => ({
   id: r.id, status: r.status, asker: r.askerName, target: r.targetName, question: r.question, answer: r.answer,
-  agent: r.agent, error: r.error, createdAt: r.createdAt, updatedAt: r.updatedAt, untrusted: ['question', 'answer', 'error'],
+  agent: r.agent, error: r.error, createdAt: r.createdAt, updatedAt: r.updatedAt,
+  conversation: conversationOf(r), turn: r.turn, followsUp: r.parentId || null,
+  sources: r.details?.sources ?? [], confidence: r.details?.confidence || null, notFound: r.details?.notFound ?? [],
+  suggestedFollowUps: r.details?.followUps ?? [], declined: r.details?.refusals ?? [], repo: r.details?.repo ?? null,
+  untrusted: ['question', 'answer', 'error', 'sources', 'notFound', 'suggestedFollowUps', 'declined'],
 });
 const threadJson = (t: Thread, unread: boolean) => ({
   id: t.id, kind: t.kind, label: threadLabel(t), title: t.title, prUrl: t.prUrl, status: t.status, startedBy: t.createdByName,
@@ -163,6 +168,8 @@ class Cli {
         return this.withTeam((l) => this.broadcast(l, after(1)));
       case 'read':
         return this.withTeam((l) => this.read(l, after(1)));
+      case 'more':
+        return this.withTeam((l) => this.more(l, after(1)));
       case 'requests':
         return this.withTeam((l) => this.requests(l));
       case 'request':
@@ -432,12 +439,7 @@ class Cli {
     return ok(`Sent to everyone in ${l.team.name}.`);
   }
 
-  private async read(l: Loaded, rest: string): Promise<CliResult> {
-    const p = parseInput(`/read ${rest}`);
-    if (p.kind === 'error') throw usage(p.message.replace('/read', 'crewai read'));
-    if (p.kind !== 'read' || !p.target) throw usage("Say whose agent to ask: crewai read @name question. (You are already talking to your own agent.)");
-    const r = await askTeammate(l.view, p.target, p.question);
-    this.journal(l, `/read @${r.targetName} ${p.question}`);
+  private async waitAndDescribe(l: Loaded, r: ReadRequest): Promise<CliResult> {
     const waitS = this.f.wait ?? 0;
     if (waitS > 0) {
       await until(() => {
@@ -448,11 +450,40 @@ class Cli {
     return this.describeRequest(l, l.engine.state.requests.find((x) => x.id === r.id) ?? r);
   }
 
+  /** `crewai more [@name] <question>` and `crewai read --followup <id> <question>`. */
+  private async more(l: Loaded, rest: string, parentId?: string): Promise<CliResult> {
+    const p = parseInput(`/more ${rest}`);
+    if (p.kind === 'error') throw usage(p.message.replace('/more', 'crewai more'));
+    if (p.kind !== 'more') throw usage('crewai more [@name] question');
+    const parent = parentId
+      ? this.findRequest(l, parentId)
+      : followUpParent(l.view, l.engine.state.requests, l.backend.serverNow(), p.target);
+    if (parentId) {
+      // An explicit id must be my own answered question; the team service checks it again.
+      if (parent.askerUid !== l.me.uid) throw new OpsError('permission-denied', 'You can only follow up your own questions.');
+      if (parent.status !== 'answered') throw new OpsError('conflict', 'You can follow up only an answered question.');
+    }
+    const r = await followUp(l.view, parent, p.question);
+    this.journal(l, `/more @${r.targetName} ${p.question}`);
+    return this.waitAndDescribe(l, r);
+  }
+
+  private async read(l: Loaded, rest: string): Promise<CliResult> {
+    if (this.f.followup) return this.more(l, rest.replace(/^@[\w.-]+\s+/, ''), this.f.followup);
+    const p = parseInput(`/read ${rest}`);
+    if (p.kind === 'error') throw usage(p.message.replace('/read', 'crewai read'));
+    if (p.kind !== 'read' || !p.target) throw usage("Say whose agent to ask: crewai read @name question. (You are already talking to your own agent.)");
+    const r = await askTeammate(l.view, p.target, p.question);
+    this.journal(l, `/read @${r.targetName} ${p.question}`);
+    return this.waitAndDescribe(l, r);
+  }
+
   private describeRequest(l: Loaded, r: ReadRequest): CliResult {
     const data = { request: requestJson(r) };
     if (r.status === 'answered') {
       const h = answerHeader(r);
-      return ok(`${h.who} (${h.meta}, best effort, not sandboxed):\n${r.answer}`, data);
+      const more = answerMeta(r).split('\n').slice(1);
+      return ok(`${h.who} (${h.meta}, best effort, not sandboxed):\n${r.answer}${more.length ? `\n${more.join('\n')}` : ''}\nFollow up with: crewai read --followup ${r.id} "<question>"`, data);
     }
     if (r.status === 'declined') return ok(`${r.targetName} declined the question.`, data);
     if (r.status === 'failed') return ok(`${r.targetName}'s agent couldn't answer${r.error ? `: ${r.error}` : '.'}`, data);
