@@ -17,7 +17,8 @@
     "test:live": "vitest run --config vitest.live.config.ts",
     "deploy:rules": "firebase deploy --only firestore",
     "emulators": "firebase emulators:exec --only firestore,auth --project demo-crewai \"vitest run --config vitest.rules.config.ts\"",
-    "build:binary": "node scripts/build-binary.mjs"
+    "build:binary": "node scripts/build-binary.mjs",
+    "skill:embed": "node scripts/embed-skill.mjs"
   },
   "license": "UNLICENSED",
   "private": true,

@@ -11,6 +11,13 @@ export interface Team {
   closedAt?: number;
 }
 
+/** A team I belong to, as listed by the team service. `role` and `name` are unknown once a team is closed. */
+export interface MyTeam {
+  team: Team;
+  role: Role | null;
+  name: string;
+}
+
 export interface Member {
   uid: string;
   name: string;

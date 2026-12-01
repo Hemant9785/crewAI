@@ -2,6 +2,7 @@ import type {
   Broadcast,
   Invite,
   Member,
+  MyTeam,
   PresenceInfo,
   ReadRequest,
   Task,
@@ -50,6 +51,11 @@ export interface Backend {
   createInvite(teamId: string): Promise<Invite>;
   joinTeam(code: string, displayName: string): Promise<Team>;
   getTeam(teamId: string): Promise<Team | null>;
+  /**
+   * Teams I am a member of on any device, including closed ones (flagged by `closedAt`). Teams I left or was
+   * removed from are not listed.
+   */
+  listMyTeams(): Promise<MyTeam[]>;
   /** Manager only. Removes someone (not the team owner) and frees their name. */
   removeMember(teamId: string, uid: string): Promise<void>;
   /** Leave the team yourself. The owner cannot leave; they close it instead. */

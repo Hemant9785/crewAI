@@ -54,6 +54,31 @@ extracted runtime files but keeps your identity, settings and chat history in `~
 | `/agent codex|claude|auto` | choose your agent (auto-detected otherwise) |
 | `/new` | start a new chat (past chats are listed on the next launch) |
 
+## Use crewai from Claude Code or Codex
+
+The same team can be driven from a coding agent in plain language ("check my inbox", "approve Priya's question",
+"create a team called Apollo, I'm the manager", "mark T-4 done"). The agent runs `crewai <command> --json`;
+`crewai --skill` prints the skill that teaches it how. To try it by hand, save that skill as
+`~/.claude/skills/crewai/SKILL.md` (Claude Code) or in your Codex skills folder. An installer command is not built yet.
+
+| Command | What it does |
+|---|---|
+| `crewai status` | your team, your name and role, and what is waiting for you |
+| `crewai inbox` | approvals, new tasks, help requests, reviews and unread messages |
+| `crewai approve <id> [--for-7-days]`, `crewai decline <id>` | decide on a teammate's question. With a crewai window open, the window answers; otherwise the command answers from the current folder (it refuses if that is not the project the question is about, unless `--here`) |
+| `crewai team create <name> --as <you>`, `team join <code> --as <you>`, `team list`, `team switch <name>`, `team members` | teams |
+| `crewai invite` | a one-time code (managers) |
+| `crewai team promote @x --yes`, `team remove @x --yes`, `team leave --yes` | need `--yes` |
+| `crewai task @a @b <text>`, `task start\|done\|help\|cancel T-4 [note]`, `tasks [--all\|--open]` | tasks |
+| `crewai broadcast <text>`, `read @name <question> [--wait <s>]`, `requests`, `request <id>\|cancel <id>\|move <id> @name` | messages and questions |
+| `crewai followup T-4 [@name] <text>`, `review <link> @name <text>`, `threads`, `thread <id> [--reply <text>] [--verdict approved\|changes\|comment]` | private conversations |
+| `crewai feed` | what changed since the command last looked (its own place; the window's "seen" marks are untouched) |
+
+All commands take `--json` (stable fields, `"schema": 1`, teammate-written fields listed under `untrusted`) and
+`--team <name>`. What a command does appears in that folder's chat in the window, marked "via Claude Code" or
+"via Codex". Switching teams from the command changes the team crewai opens with next; an open window stays on
+its team and says so.
+
 ## The screen
 
 crewai uses the whole terminal (it switches to the alternate screen and restores your shell when you leave).

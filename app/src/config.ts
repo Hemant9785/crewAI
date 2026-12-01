@@ -1,9 +1,9 @@
 import { createHash, randomBytes } from 'node:crypto';
 import {
-  chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync,
+  chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import type { AgentPref } from './types.js';
 
 /** A team this device switched away from while staying a member. */
@@ -26,6 +26,28 @@ export interface Settings {
   answersSeenAt: Record<string, number>;
   /** Thread id -> time of the latest activity I have looked at. Kept to the newest few hundred. */
   threadsSeen: Record<string, number>;
+  /** Per team: server time up to which `crewai feed` (used by coding agents) has reported. Separate from the chat. */
+  cliSeenAt: Record<string, number>;
+}
+
+/** Something done through the `crewai` command (usually by a coding agent), shown in that folder's chat. */
+export interface JournalLine {
+  key: string;
+  at: number;
+  teamId: string;
+  text: string;
+  /** Who ran it, for example "Claude Code". */
+  via: string;
+}
+
+/** An approval decided through the `crewai` command, for the open window to carry out. */
+export interface ApprovalLine {
+  requestId: string;
+  teamId: string;
+  choice: 'once' | 'always' | 'decline';
+  /** Local time it was written. Old lines are ignored. */
+  at: number;
+  via: string;
 }
 
 /** How long "Always allow" lasts before the owner is asked again. */
@@ -74,7 +96,9 @@ export interface SessionSummary {
 
 const MAX_PAST_TEAMS = 8;
 
-const DEFAULTS: Settings = { displayName: '', teamId: '', teamName: '', agent: 'auto', pastTeams: [], allowUntil: {}, answersSeenAt: {}, threadsSeen: {} };
+const DEFAULTS: Settings = { displayName: '', teamId: '', teamName: '', agent: 'auto', pastTeams: [], allowUntil: {}, answersSeenAt: {}, threadsSeen: {}, cliSeenAt: {} };
+const MAX_JOURNAL = 500;
+const MAX_APPROVALS = 50;
 
 function writeJson(path: string, data: unknown, mode?: number): void {
   const tmp = `${path}.${process.pid}.tmp`;
@@ -113,7 +137,7 @@ export class LocalStore {
   settings(): Settings {
     const raw = readJson<Partial<Settings> & { alwaysAllow?: Record<string, string[]> }>(join(this.dir, 'settings.json')) ?? {};
     const { alwaysAllow, ...rest } = raw;
-    const s: Settings = { ...DEFAULTS, ...rest, allowUntil: { ...(rest.allowUntil ?? {}) }, answersSeenAt: { ...(rest.answersSeenAt ?? {}) }, threadsSeen: { ...(rest.threadsSeen ?? {}) } };
+    const s: Settings = { ...DEFAULTS, ...rest, allowUntil: { ...(rest.allowUntil ?? {}) }, answersSeenAt: { ...(rest.answersSeenAt ?? {}) }, threadsSeen: { ...(rest.threadsSeen ?? {}) }, cliSeenAt: { ...(rest.cliSeenAt ?? {}) } };
     // Older versions kept "always allow" forever. Carry those over with the normal time limit.
     if (alwaysAllow) {
       const until = Date.now() + ALLOW_MS;
@@ -125,54 +149,162 @@ export class LocalStore {
     return s;
   }
   saveSettings(patch: Partial<Settings>): Settings {
-    const next = { ...this.settings(), ...patch };
-    writeJson(join(this.dir, 'settings.json'), next);
-    return next;
+    return this.updateSettings(() => patch);
+  }
+
+  /**
+   * Read, change and write settings while holding a lock, so the chat window and a `crewai` command run by an
+   * agent cannot overwrite each other's changes.
+   */
+  updateSettings(change: (current: Settings) => Partial<Settings>): Settings {
+    return this.withLock('settings.lock', () => {
+      const cur = this.settings();
+      const next = { ...cur, ...change(cur) };
+      writeJson(join(this.dir, 'settings.json'), next);
+      return next;
+    });
+  }
+
+  /** A short cross-process lock. A lock older than five seconds was left by a crashed process and is taken over. */
+  private withLock<T>(name: string, fn: () => T): T {
+    const path = join(this.dir, name);
+    const deadline = Date.now() + 2000;
+    for (;;) {
+      try {
+        writeFileSync(path, String(process.pid), { flag: 'wx' });
+        break;
+      } catch {
+        let stale = false;
+        try {
+          stale = Date.now() - statSync(path).mtimeMs > 5000;
+        } catch {
+          continue; // released in between
+        }
+        if (stale || Date.now() > deadline) {
+          rmSync(path, { force: true });
+          continue;
+        }
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+      }
+    }
+    try {
+      return fn();
+    } finally {
+      rmSync(path, { force: true });
+    }
+  }
+
+  private appendLines<T>(file: string, line: T, max: number): void {
+    this.withLock(`${basename(file)}.lock`, () => {
+      const kept = this.readLines<T>(file).slice(-(max - 1));
+      kept.push(line);
+      const tmp = `${file}.${process.pid}.tmp`;
+      writeFileSync(tmp, `${kept.map((l) => JSON.stringify(l)).join('\n')}\n`);
+      renameSync(tmp, file);
+    });
+  }
+
+  private readLines<T>(file: string): T[] {
+    let raw = '';
+    try {
+      raw = readFileSync(file, 'utf8');
+    } catch {
+      return [];
+    }
+    const out: T[] = [];
+    for (const l of raw.split('\n')) {
+      if (!l.trim()) continue;
+      try {
+        const v = JSON.parse(l) as unknown;
+        if (v && typeof v === 'object') out.push(v as T);
+      } catch {
+        /* skip a damaged line */
+      }
+    }
+    return out;
+  }
+
+  /** Record something done through the `crewai` command so that folder's chat shows it. */
+  appendJournal(folder: string, line: JournalLine): void {
+    this.appendLines(join(this.sessionsDir(folder), 'journal.jsonl'), line, MAX_JOURNAL);
+  }
+  readJournal(folder: string): JournalLine[] {
+    return this.readLines<JournalLine>(join(this.sessionsDir(folder), 'journal.jsonl')).filter(
+      (l) => typeof l.key === 'string' && typeof l.at === 'number' && typeof l.teamId === 'string'
+        && typeof l.text === 'string' && typeof l.via === 'string',
+    );
+  }
+
+  /** Hand an approval to the open window, which holds the responder lock. */
+  appendApproval(line: ApprovalLine): void {
+    this.appendLines(join(this.dir, 'approvals.jsonl'), line, MAX_APPROVALS);
+  }
+  readApprovals(): ApprovalLine[] {
+    return this.readLines<ApprovalLine>(join(this.dir, 'approvals.jsonl')).filter(
+      (l) => typeof l.requestId === 'string' && typeof l.teamId === 'string' && typeof l.at === 'number'
+        && typeof l.via === 'string' && (l.choice === 'once' || l.choice === 'always' || l.choice === 'decline'),
+    );
+  }
+  /** Changes whenever an approval is added; cheap to poll. */
+  approvalsStamp(): number {
+    try {
+      return statSync(join(this.dir, 'approvals.jsonl')).mtimeMs;
+    } catch {
+      return 0;
+    }
   }
 
   isAlwaysAllowed(teamId: string, uid: string, now = Date.now()): boolean {
     return (this.settings().allowUntil[teamId]?.[uid] ?? 0) > now;
   }
   allowAlways(teamId: string, uid: string, now = Date.now()): void {
-    const s = this.settings();
-    this.saveSettings({ allowUntil: { ...s.allowUntil, [teamId]: { ...(s.allowUntil[teamId] ?? {}), [uid]: now + ALLOW_MS } } });
+    this.updateSettings((s) => ({ allowUntil: { ...s.allowUntil, [teamId]: { ...(s.allowUntil[teamId] ?? {}), [uid]: now + ALLOW_MS } } }));
   }
   /** Set the current team aside without leaving it, so the next screen can join or create another. */
   switchAwayFromTeam(): void {
-    const s = this.settings();
-    if (!s.teamId) return;
-    const current = { teamId: s.teamId, teamName: s.teamName, displayName: s.displayName };
-    this.saveSettings({
-      teamId: '', teamName: '',
-      pastTeams: [current, ...s.pastTeams.filter((t) => t.teamId !== s.teamId)].slice(0, MAX_PAST_TEAMS),
+    this.updateSettings((s) => {
+      if (!s.teamId) return {};
+      const current = { teamId: s.teamId, teamName: s.teamName, displayName: s.displayName };
+      return {
+        teamId: '', teamName: '',
+        pastTeams: [current, ...s.pastTeams.filter((t) => t.teamId !== s.teamId)].slice(0, MAX_PAST_TEAMS),
+      };
     });
   }
 
   /** Make a team the current one (joined, created or returned to). */
   useTeam(teamId: string, teamName: string, displayName: string): void {
-    const pastTeams = this.settings().pastTeams.filter((t) => t.teamId !== teamId);
-    this.saveSettings({ teamId, teamName, displayName, pastTeams });
+    this.updateSettings((s) => ({ teamId, teamName, displayName, pastTeams: s.pastTeams.filter((t) => t.teamId !== teamId) }));
   }
 
   forgetPastTeam(teamId: string): void {
-    this.saveSettings({ pastTeams: this.settings().pastTeams.filter((t) => t.teamId !== teamId) });
+    this.updateSettings((s) => ({ pastTeams: s.pastTeams.filter((t) => t.teamId !== teamId) }));
   }
 
   /** Forget everything tied to a team (after leaving it). */
   forgetTeam(teamId: string): void {
-    const s = this.settings();
-    const allowUntil = { ...s.allowUntil };
-    const answersSeenAt = { ...s.answersSeenAt };
-    delete allowUntil[teamId];
-    delete answersSeenAt[teamId];
-    const pastTeams = s.pastTeams.filter((t) => t.teamId !== teamId);
-    this.saveSettings({ allowUntil, answersSeenAt, pastTeams, ...(s.teamId === teamId ? { teamId: '', teamName: '' } : {}) });
+    this.updateSettings((s) => {
+      const allowUntil = { ...s.allowUntil };
+      const answersSeenAt = { ...s.answersSeenAt };
+      const cliSeenAt = { ...s.cliSeenAt };
+      delete allowUntil[teamId];
+      delete answersSeenAt[teamId];
+      delete cliSeenAt[teamId];
+      const pastTeams = s.pastTeams.filter((t) => t.teamId !== teamId);
+      return { allowUntil, answersSeenAt, cliSeenAt, pastTeams, ...(s.teamId === teamId ? { teamId: '', teamName: '' } : {}) };
+    });
   }
 
   /**
    * Only one crewai window per laptop answers teammates' questions (they all share one account).
    * Returns true when this window holds the lock. A lock left by a process that has exited is taken over.
    */
+  /** True while another live process (normally an open crewai window) answers teammates' questions. */
+  responderHeld(): boolean {
+    const cur = readJson<{ pid: number }>(join(this.dir, 'responder.lock'));
+    return !!cur && processAlive(cur.pid);
+  }
+
   claimResponder(token: string): boolean {
     const path = join(this.dir, 'responder.lock');
     const mine = JSON.stringify({ pid: process.pid, token });

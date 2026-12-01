@@ -11,7 +11,9 @@ import {
   collection,
   connectFirestoreEmulator,
   doc,
+  deleteDoc,
   getDoc,
+  getDocs,
   getFirestore,
   limit,
   onSnapshot,
@@ -43,6 +45,7 @@ import {
   type Broadcast,
   type Invite,
   type Member,
+  type MyTeam,
   type PresenceInfo,
   type ReadRequest,
   type Task,
@@ -201,6 +204,8 @@ export class FirebaseBackend implements Backend {
   }
 
   private teamRef = (teamId: string) => doc(this.db, 'teams', teamId);
+  /** My own list of teams. Only a hint: membership documents decide access, so listMyTeams checks each one. */
+  private myTeamRef = (teamId: string) => doc(this.db, 'users', this.uid, 'teams', teamId);
   private memberRef = (teamId: string, uid = this.uid) => doc(this.db, 'teams', teamId, 'members', uid);
   private async myName(teamId: string): Promise<string> {
     const s = await getDoc(this.memberRef(teamId));
@@ -222,6 +227,7 @@ export class FirebaseBackend implements Backend {
       b.set(this.memberRef(ref.id), {
         name: me, role: 'manager', lastSeen: serverTimestamp(), agent: null, project: '', joinedAt: serverTimestamp(),
       });
+      b.set(this.myTeamRef(ref.id), { addedAt: serverTimestamp() });
       await b.commit();
       return { id: ref.id, name, ownerUid: this.uid, createdAt: now };
     });
@@ -278,6 +284,7 @@ export class FirebaseBackend implements Backend {
       b.set(this.memberRef(teamId), {
         name: me, role: 'member', lastSeen: serverTimestamp(), agent: null, project: '', joinedAt: serverTimestamp(), inviteCode: c,
       });
+      b.set(this.myTeamRef(teamId), { addedAt: serverTimestamp() });
       try {
         await b.commit();
       } catch (e) {
@@ -296,6 +303,36 @@ export class FirebaseBackend implements Backend {
     return guard(async () => {
       const t = await getDoc(this.teamRef(teamId));
       return t.exists() ? toTeam(t, this.serverNow()) : null;
+    });
+  }
+
+  async listMyTeams(): Promise<MyTeam[]> {
+    return guard(async () => {
+      const entries = await getDocs(collection(this.db, 'users', this.uid, 'teams'));
+      const out: MyTeam[] = [];
+      for (const e of entries.docs) {
+        const teamId = e.id;
+        let snap: DocumentSnapshot;
+        try {
+          snap = await getDoc(this.teamRef(teamId));
+        } catch (err) {
+          if (!String((err as { code?: string }).code).includes('permission-denied')) throw err;
+          // No longer a member (left on another device, or removed): drop the stale entry.
+          await deleteDoc(e.ref).catch(() => {});
+          continue;
+        }
+        if (!snap.exists()) continue;
+        const team = toTeam(snap, this.serverNow());
+        if (team.closedAt !== undefined) {
+          out.push({ team, role: null, name: '' });
+          continue;
+        }
+        const m = await getDoc(this.memberRef(teamId));
+        if (!m.exists()) continue;
+        const md = m.data() as DocumentData;
+        out.push({ team, role: md.role === 'manager' ? 'manager' : 'member', name: String(md.name ?? '') });
+      }
+      return out.sort((a, b) => b.team.createdAt - a.team.createdAt);
     });
   }
 
@@ -326,6 +363,7 @@ export class FirebaseBackend implements Backend {
     const b = writeBatch(this.db);
     b.delete(this.memberRef(teamId, uid));
     b.delete(doc(this.db, 'teams', teamId, 'names', lower(name)));
+    if (uid === this.uid) b.delete(this.myTeamRef(teamId));
     await b.commit();
   }
 

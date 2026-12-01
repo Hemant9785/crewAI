@@ -67,6 +67,37 @@ export function runContract(label: string, make: () => Promise<Harness> | Harnes
       await h.done?.();
     });
 
+    it('lists only my own teams, with my role and name, and drops ones I left or was removed from', async () => {
+      const { h, boss, team, join } = await setup();
+      const other = await boss.createTeam('Second', 'Boss2');
+      const ann = await join('Ann');
+      const bob = await join('Bob');
+      const outsider = await h.user();
+
+      const mine = await boss.listMyTeams();
+      expect(mine.map((t) => t.team.name).sort()).toEqual(['Acme', 'Second']);
+      expect(mine.find((t) => t.team.id === other.id)).toMatchObject({ role: 'manager', name: 'Boss2' });
+      expect(await ann.listMyTeams()).toEqual([expect.objectContaining({ role: 'member', name: 'Ann', team: expect.objectContaining({ id: team.id }) })]);
+      expect(await outsider.listMyTeams()).toEqual([]);
+
+      await ann.leaveTeam(team.id);
+      expect(await ann.listMyTeams()).toEqual([]);
+      await boss.removeMember(team.id, bob.uid);
+      expect(await bob.listMyTeams()).toEqual([]);
+      await h.done?.();
+    });
+
+    it('lists a closed team as closed, without membership details', async () => {
+      const { h, boss, team, join } = await setup();
+      const ann = await join('Ann');
+      await boss.closeTeam(team.id);
+      const [entry] = await ann.listMyTeams();
+      expect(entry!.team.id).toBe(team.id);
+      expect(entry!.team.closedAt).toBeTypeOf('number');
+      expect(entry!.role).toBeNull();
+      await h.done?.();
+    });
+
     it('rejects unknown codes, taken names and bad names', async () => {
       const { h, boss, team } = await setup();
       expect(await code((await h.user()).joinTeam('000000', 'Ann'))).toBe('not-found');

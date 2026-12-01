@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -12,6 +12,49 @@ const tmp = () => {
   return d;
 };
 afterEach(() => dirs.splice(0).forEach((d) => rmSync(d, { recursive: true, force: true })));
+
+describe('LocalStore: shared with the crewai command', () => {
+  it('keeps both writers changes and takes over a lock left by a crashed process', () => {
+    const dir = tmp();
+    const windowStore = new LocalStore(dir);
+    const commandStore = new LocalStore(dir);
+    windowStore.saveSettings({ threadsSeen: { t1: 5 } });
+    commandStore.useTeam('team-b', 'Zeus', 'Ann');
+    expect(windowStore.settings()).toMatchObject({ teamId: 'team-b', threadsSeen: { t1: 5 } });
+
+    writeFileSync(join(dir, 'settings.lock'), '999999');
+    const old = new Date(Date.now() - 60_000);
+    utimesSync(join(dir, 'settings.lock'), old, old);
+    windowStore.saveSettings({ displayName: 'Bo' });
+    expect(commandStore.settings().displayName).toBe('Bo');
+    expect(existsSync(join(dir, 'settings.lock'))).toBe(false);
+  });
+
+  it('skips damaged or malformed journal and approval lines and keeps the newest ones', () => {
+    const s = new LocalStore(tmp());
+    const folder = tmp();
+    s.appendJournal(folder, { key: 'k1', at: 1, teamId: 't', text: '/task @a x', via: 'Codex' });
+    const file = join(s.dir, 'sessions', folderKey(folder), 'journal.jsonl');
+    writeFileSync(file, `${readFileSync(file, 'utf8')}{not json\n"just a string"\n{"key":"k2","at":"soon","teamId":"t","text":"x","via":""}\n`);
+    s.appendJournal(folder, { key: 'k3', at: 3, teamId: 't', text: 'ok', via: '' });
+    expect(s.readJournal(folder).map((l) => l.key)).toEqual(['k1', 'k3']);
+
+    for (let i = 0; i < 60; i++) s.appendApproval({ requestId: `r${i}`, teamId: 't', choice: 'once', at: i, via: '' });
+    writeFileSync(join(s.dir, 'approvals.jsonl'), `${readFileSync(join(s.dir, 'approvals.jsonl'), 'utf8')}{"requestId":"x","teamId":"t","choice":"approve-all","at":1,"via":""}\n`);
+    const lines = s.readApprovals();
+    expect(lines).toHaveLength(50);
+    expect(lines.at(-1)!.requestId).toBe('r59');
+  });
+
+  it('says whether a live process answers questions without taking the lock', () => {
+    const s = new LocalStore(tmp());
+    expect(s.responderHeld()).toBe(false);
+    expect(s.claimResponder('tok')).toBe(true);
+    expect(s.responderHeld()).toBe(true);
+    s.releaseResponder('tok');
+    expect(s.responderHeld()).toBe(false);
+  });
+});
 
 describe('LocalStore', () => {
   it('keeps one stable device identity with owner-only permissions', () => {

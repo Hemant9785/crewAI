@@ -7,6 +7,7 @@ import {
   type Broadcast,
   type Invite,
   type Member,
+  type MyTeam,
   type PresenceInfo,
   type ReadRequest,
   type Task,
@@ -156,6 +157,18 @@ class MemoryBackend implements Backend {
   async getTeam(teamId: string): Promise<Team | null> {
     if (!this.member(teamId)) throw new BackendError('permission-denied', 'You are not in this team.');
     return this.teamView(teamId);
+  }
+
+  async listMyTeams(): Promise<MyTeam[]> {
+    const out: MyTeam[] = [];
+    for (const [teamId, ms] of this.s.members) {
+      const m = ms.get(this.uid);
+      const team = this.teamView(teamId);
+      if (!m || !team) continue;
+      // Like the real rules: a closed team's membership details can no longer be read.
+      out.push(team.closedAt === undefined ? { team, role: m.role, name: m.name } : { team, role: null, name: '' });
+    }
+    return out.sort((a, b) => b.team.createdAt - a.team.createdAt);
   }
 
   async closeTeam(teamId: string): Promise<void> {

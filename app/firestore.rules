@@ -82,6 +82,16 @@ service cloud.firestore {
           && getAfter(memberPath(resource.data.teamId, request.auth.uid)).data.inviteCode == code);
     }
 
+    // Each person's own list of teams. A hint only: membership documents decide access, and an entry can
+    // only be written together with (or after) the membership it points to.
+    match /users/{uid}/teams/{teamId} {
+      allow read, delete: if signedIn() && request.auth.uid == uid;
+      allow create, update: if signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['addedAt'])
+        && serverTime(request.resource.data.addedAt)
+        && existsAfter(memberPath(teamId, uid));
+    }
+
     match /teams/{teamId} {
       // Members can still read the record of a closed team, which is how they learn it closed.
       allow get: if hasMembership(teamId);

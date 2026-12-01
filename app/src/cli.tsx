@@ -15,6 +15,10 @@ import { withFrameWriter } from './ui/frameStream.js';
 import { formatCode } from './format.js';
 import { cleanupAfterUpdate, latestTag, realFetcher, runUpdate } from './update.js';
 import { uninstall } from './uninstall.js';
+import { isCliCommand } from './cliArgs.js';
+import { runCli } from './cliRun.js';
+import { OpsError } from './ops.js';
+import { SKILL_TEXT, SKILL_VERSION } from './skillText.js';
 
 /** Replaced at build time by scripts/build-binary.mjs for the standalone binaries. */
 declare const __CREWAI_VERSION__: string | undefined;
@@ -40,6 +44,11 @@ Team chat for coding agents. Run it in a project folder.
   crewai --demo       try it with simulated teammates (no account needed)
   crewai --check      check the connection to your team service
   crewai --version
+  crewai --skill      print the skill that teaches Claude Code or Codex to use crewai
+
+Commands for coding agents and scripts (add --json): crewai status, inbox, approve <id>, decline <id>,
+team create|join|list|switch|members, invite, task, tasks, broadcast, read, requests, request, followup,
+review, threads, thread, feed. A command with missing words prints its usage.
 
 Inside the chat: /read  /task  /broadcast  /tasks  /invite  /team  /agent  /new  /help
 `;
@@ -62,6 +71,38 @@ async function main(): Promise<number> {
   }
 
   const first = args[0];
+  if (args.includes('--skill') || first === 'skill') {
+    process.stdout.write(SKILL_TEXT);
+    return 0;
+  }
+  if (isCliCommand(first)) {
+    const cstore = new LocalStore();
+    const result = await runCli(args, {
+      store: cstore,
+      runner: realAgentRunner,
+      folder: process.cwd(),
+      env: process.env,
+      version: version(),
+      skillVersion: SKILL_VERSION,
+      connect: async () => {
+        const envFile = join(cstore.dir, '.env');
+        if (existsSync(envFile)) {
+          try {
+            process.loadEnvFile(envFile);
+          } catch {
+            /* ignore a malformed file */
+          }
+        }
+        const cfg = loadFirebaseSettings(cstore.dir);
+        if (!cfg) throw new OpsError('not-configured', SETUP_HINT);
+        return FirebaseBackend.connect(cfg, cstore.identity());
+      },
+    });
+    const json = args.includes('--json');
+    const out = json ? `${JSON.stringify(result.json, null, 2)}\n` : `${result.text}\n`;
+    (result.code === 0 || json ? process.stdout : process.stderr).write(out);
+    return result.code;
+  }
   if (args.includes('--uninstall') || first === 'uninstall') {
     const result = await uninstall();
     (result.ok ? process.stdout : process.stderr).write(`${result.message}\n`);

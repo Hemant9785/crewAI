@@ -2,10 +2,11 @@ import { randomBytes } from 'node:crypto';
 import { basename } from 'node:path';
 import { pickAgent, redactSecrets, type AgentRunner } from './agents.js';
 import { BackendError, type Backend, type Unsubscribe } from './backend.js';
-import { COMMANDS, parseInput, resolveMention } from './commands.js';
+import { COMMANDS, parseInput } from './commands.js';
 import { ALLOW_DAYS, appendEntry, type Entry, type EntryKind, type LocalStore, type Session } from './config.js';
-import { ago, clip, formatCode } from './format.js';
-import { startFollowup, startReview, threadEntries, unreadThreads, type ThreadCtx } from './threads.js';
+import { askTeammate, assignTasks, changeTask, findMember, OpsError } from './ops.js';
+import { inviteLine, memberLine, STATUS_WORD, teamEvents, viaLabel } from './present.js';
+import { startFollowup, startReview, unreadThreads, type ThreadCtx } from './threads.js';
 import type { Thread, ThreadMessage, ThreadStatus, Verdict } from './types.js';
 import {
   HEARTBEAT_MS,
@@ -61,6 +62,8 @@ export interface EngineState {
   responder: boolean;
   /** The owner closed this team while it was open here. */
   inactive: boolean;
+  /** Every team list (members, tasks, broadcasts, questions, conversations) has arrived at least once. */
+  loaded: boolean;
 }
 
 /** `keepDraft` tells the UI to put the text back in the message box because nothing was sent. */
@@ -75,11 +78,16 @@ export interface EngineDeps {
   /** 0 disables the timers (tests call tick() themselves). */
   tickMs?: number;
   heartbeatMs?: number;
+  /**
+   * For the `crewai` command: load the team and act, but do not answer teammates' questions, report presence,
+   * detect agents up front, or change what the chat window has marked as seen. It may still answer one
+   * question the person approved, after claiming the responder lock with `claimResponder()`.
+   */
+  headless?: boolean;
 }
 
-const STATUS_WORD: Record<TaskStatus, string> = {
-  todo: 'not started', in_progress: 'started', done: 'done', cancelled: 'cancelled', needs_help: 'needs help',
-};
+/** Approvals handed over by the `crewai` command are ignored after this long. */
+const APPROVAL_TTL_MS = 10 * 60_000;
 
 export class Engine {
   private s: EngineState;
@@ -96,13 +104,34 @@ export class Engine {
   private stopped = false;
   private leaving = false;
   private readonly lockToken = randomBytes(8).toString('hex');
+  private approvalsStamp = -1;
+  private approvalsDone = new Set<string>();
+  private switchNoticeFor = '';
 
   constructor(private d: EngineDeps) {
     this.s = {
       ready: false, team: null, me: null, members: [], tasks: [], broadcasts: [], requests: [], threads: [], entries: [],
       agent: null, available: [], pref: d.store.settings().agent, attention: [], busy: '', now: this.now(), error: '',
-      responder: false, inactive: false,
+      responder: false, inactive: false, loaded: false,
     };
+  }
+
+  /** Resolves once queued answering work has finished. */
+  whenIdle(): Promise<void> {
+    return this.queue.catch(() => {});
+  }
+
+  /** Headless use: become the one process on this laptop that answers, if no window is doing it. */
+  claimResponder(): boolean {
+    if (this.s.responder) return true;
+    const ok = this.d.store.claimResponder(this.lockToken);
+    if (ok) this.s = { ...this.s, responder: true };
+    return ok;
+  }
+
+  /** Requests the person has already decided on in this process. */
+  handledRequests(): ReadonlySet<string> {
+    return this.handled;
   }
 
   /** Server time (estimated). Event times come from the server, so compare against this, not the local clock. */
@@ -134,17 +163,23 @@ export class Engine {
         ? 'You no longer have access to this team (you may have been removed). Restart crewai to join a team.'
         : e.message,
     });
-    this.s = { ...this.s, team, responder: this.d.store.claimResponder(this.lockToken) };
-    // Answers to my questions that arrive from now on count as unseen until a chat shows them.
-    const seen = this.d.store.settings().answersSeenAt;
-    if (seen[team.id] === undefined) this.d.store.saveSettings({ answersSeenAt: { ...seen, [team.id]: this.now() } });
-    await this.refreshAgents(true);
-    await this.heartbeat();
+    const headless = !!this.d.headless;
+    this.s = { ...this.s, team, responder: headless ? false : this.d.store.claimResponder(this.lockToken) };
+    if (!headless) {
+      // Answers to my questions that arrive from now on count as unseen until a chat shows them.
+      const now = this.now();
+      this.d.store.updateSettings((s) => (s.answersSeenAt[team.id] === undefined ? { answersSeenAt: { ...s.answersSeenAt, [team.id]: now } } : {}));
+      await this.refreshAgents(true);
+      await this.heartbeat();
+    }
     const raw: RawData = {
       members: [], tasks: [], broadcasts: [], requests: [], threads: [],
     };
+    const arrived = new Set<string>();
     const upd = <K extends keyof typeof raw>(k: K) => (v: (typeof raw)[K]) => {
       raw[k] = v;
+      arrived.add(k);
+      if (!this.s.loaded && arrived.size === 5) this.s = { ...this.s, loaded: true };
       this.ingest(raw);
     };
     this.unsubs.push(
@@ -161,8 +196,12 @@ export class Engine {
     );
     const tickMs = this.d.tickMs ?? 5000;
     const beatMs = this.d.heartbeatMs ?? HEARTBEAT_MS;
-    if (tickMs > 0) this.timers.push(setInterval(() => void this.tick(), tickMs));
-    if (beatMs > 0) this.timers.push(setInterval(() => void this.heartbeat(), beatMs));
+    if (tickMs > 0 && !headless) {
+      this.timers.push(setInterval(() => void this.tick(), tickMs));
+      // Approvals given to a coding agent should take effect quickly, so look for them every second.
+      this.timers.push(setInterval(() => this.takeApprovals(), Math.min(1000, tickMs)));
+    }
+    if (beatMs > 0 && !headless) this.timers.push(setInterval(() => void this.heartbeat(), beatMs));
     for (const t of this.timers) t.unref?.();
     this.emit({ ready: true });
   }
@@ -189,12 +228,56 @@ export class Engine {
   }
 
   async tick(): Promise<void> {
-    if (!this.s.responder && !this.stopped && this.d.store.claimResponder(this.lockToken)) {
+    if (!this.d.headless && !this.s.responder && !this.stopped && this.d.store.claimResponder(this.lockToken)) {
       this.emit({ responder: true });
       this.sys('This window now answers teammates\' questions.');
       void this.heartbeat();
     }
+    this.takeJournal();
+    this.takeApprovals();
+    this.noticeTeamSwitch();
     this.recompute();
+  }
+
+  // ───────────────────────── work done through the `crewai` command (usually by a coding agent)
+
+  /** Show what was done through the command in this folder's chat, once, in time order. */
+  private takeJournal(): void {
+    const team = this.s.team;
+    if (!team || !this.session || this.d.headless) return;
+    for (const l of this.d.store.readJournal(this.d.folder)) {
+      if (l.teamId !== team.id || l.at < this.since) continue;
+      this.log('you', 'you', l.text, `j:${l.key}`, l.at, viaLabel(l.via));
+    }
+  }
+
+  /** Carry out approvals the person gave their coding agent. Only the window that answers does this. */
+  private takeApprovals(): void {
+    const team = this.s.team;
+    const me = this.s.me;
+    if (!team || !me || this.d.headless || !this.s.responder || this.stopped) return;
+    const stamp = this.d.store.approvalsStamp();
+    if (stamp === this.approvalsStamp) return;
+    this.approvalsStamp = stamp;
+    const now = Date.now();
+    for (const a of this.d.store.readApprovals()) {
+      const key = `${a.requestId}:${a.at}`;
+      if (this.approvalsDone.has(key) || a.teamId !== team.id || now - a.at > APPROVAL_TTL_MS || a.at > now + 60_000) continue;
+      this.approvalsDone.add(key);
+      const r = this.s.requests.find((x) => x.id === a.requestId);
+      if (!r || r.targetUid !== me.uid || r.status !== 'pending') continue;
+      void this.decideConsent(a.requestId, a.choice, a.via);
+    }
+  }
+
+  /** The command switched this laptop to another team while this window is open on this one. */
+  private noticeTeamSwitch(): void {
+    const team = this.s.team;
+    if (!team || !this.session || this.d.headless || this.leaving) return;
+    const s = this.d.store.settings();
+    if (!s.teamId || s.teamId === team.id || this.switchNoticeFor === s.teamId) return;
+    this.switchNoticeFor = s.teamId;
+    this.sys(`This laptop was switched to ${s.teamName || 'another team'} from the crewai command. This window stays on ${team.name}; the next crewai you open starts in ${s.teamName || 'that team'}. Type /team switch to change now.`);
   }
 
   async heartbeat(): Promise<void> {
@@ -261,67 +344,12 @@ export class Engine {
     // while crewai was closed or before this chat started.
     const seenAt = team ? this.d.store.settings().answersSeenAt[team.id] : undefined;
     const answersSince = seenAt === undefined ? since : Math.min(since, seenAt + 1);
-    let newestAnswer = seenAt ?? -Infinity;
-    const fresh: { at: number; kind: EntryKind; who: string; text: string; key: string; meta?: string }[] = [];
-
-    for (const m of s.members) {
-      if (m.uid !== me.uid && m.joinedAt >= since) fresh.push({ at: m.joinedAt, kind: 'system', who: '', text: `${m.name} joined the team.`, key: `m:${m.uid}` });
-    }
-    for (const b of s.broadcasts) {
-      if (b.createdAt >= since) {
-        fresh.push({ at: b.createdAt, kind: 'broadcast', who: b.fromUid === me.uid ? 'you' : b.fromName, text: b.text, key: `b:${b.id}` });
-      }
-    }
-    for (const t of s.tasks) {
-      const involved = t.assigneeUid === me.uid || t.assignerUid === me.uid;
-      if (!involved) continue;
-      if (t.createdAt >= since) {
-        const text = t.assigneeUid === me.uid
-          ? `${t.assignerUid === me.uid ? 'You' : t.assignerName} assigned you T-${t.num}: ${t.text}`
-          : `You assigned T-${t.num} to ${t.assigneeName}: ${t.text}`;
-        fresh.push({ at: t.createdAt, kind: 'task', who: '', text, key: `tc:${t.id}` });
-      }
-      if (t.updatedAt >= since && (t.status === 'in_progress' || t.status === 'needs_help' || t.status === 'cancelled')) {
-        const who = t.assigneeUid === me.uid ? 'You' : t.assigneeName;
-        fresh.push({
-          at: t.updatedAt, kind: 'task', who: '',
-          // The time is part of the key so a status that comes back later (started again) is shown again.
-          text: `${who} ${STATUS_WORD[t.status]} T-${t.num}${t.note ? ` — ${t.note}` : ''}`, key: `ts:${t.id}:${t.status}:${t.updatedAt}`,
-        });
-      }
-    }
-    for (const t of threadEntries(s.threads, me.uid, since)) fresh.push(t);
-    for (const r of s.requests) {
-      if (r.askerUid === me.uid) {
-        const outcome = r.status === 'answered' || r.status === 'declined' || r.status === 'failed';
-        if (outcome && r.updatedAt >= answersSince) newestAnswer = Math.max(newestAnswer, r.updatedAt);
-        if (r.status === 'answered' && r.updatedAt >= answersSince) {
-          fresh.push({
-            at: r.updatedAt, kind: 'agent', who: `${r.targetName}'s ${r.agent || 'agent'}`, text: r.answer, key: `ra:${r.id}`,
-            meta: `answered from ${r.targetName}'s laptop`,
-          });
-        } else if (r.status === 'declined' && r.updatedAt >= answersSince) {
-          fresh.push({ at: r.updatedAt, kind: 'system', who: '', text: `${r.targetName} declined your question.`, key: `rd:${r.id}` });
-        } else if (r.status === 'failed' && r.updatedAt >= answersSince) {
-          fresh.push({
-            at: r.updatedAt, kind: 'system', who: '',
-            text: `${r.targetName}'s agent couldn't answer${r.error ? `: ${r.error}` : '.'}`, key: `rf:${r.id}`,
-          });
-        }
-      } else if (r.movedFrom.includes(me.uid) && r.targetUid !== me.uid && r.updatedAt >= since) {
-        fresh.push({
-          at: r.updatedAt, kind: 'system', who: '',
-          text: `${r.askerName}'s question was already handled by ${r.targetName}.`, key: `rm:${r.id}`,
-        });
-      } else if (r.targetUid === me.uid && r.status === 'cancelled' && r.updatedAt >= since) {
-        fresh.push({ at: r.updatedAt, kind: 'system', who: '', text: `${r.askerName} cancelled their question.`, key: `rc:${r.id}` });
-      }
-    }
-    fresh.sort((a, b) => a.at - b.at);
-    for (const f of fresh) this.log(f.kind, f.who, f.text, f.key, f.at, f.meta);
+    const { events, newestAnswer } = teamEvents(s, me, since, answersSince);
+    for (const f of events) this.log(f.kind, f.who, f.text, f.key, f.at, f.meta);
     if (team && newestAnswer > (seenAt ?? -Infinity)) {
-      const all = this.d.store.settings().answersSeenAt;
-      this.d.store.saveSettings({ answersSeenAt: { ...all, [team.id]: newestAnswer } });
+      this.d.store.updateSettings((cur) => (newestAnswer > (cur.answersSeenAt[team.id] ?? -Infinity)
+        ? { answersSeenAt: { ...cur.answersSeenAt, [team.id]: newestAnswer } }
+        : {}));
     }
   }
 
@@ -407,28 +435,34 @@ export class Engine {
     }
   }
 
-  async decideConsent(requestId: string, choice: 'once' | 'always' | 'decline'): Promise<void> {
+  /**
+   * The person's decision on a teammate's question, from the approval card or given to their coding agent
+   * (`via` names it). Returns false when it was already decided or is no longer waiting.
+   */
+  async decideConsent(requestId: string, choice: 'once' | 'always' | 'decline', via = ''): Promise<boolean> {
     const team = this.s.team;
     const r = this.s.requests.find((x) => x.id === requestId);
-    if (!team || !r || this.handled.has(requestId)) return;
+    if (!team || !r || this.handled.has(requestId)) return false;
     this.handled.add(requestId);
     this.recompute();
+    const by = via ? ` (${viaLabel(via)})` : '';
     if (choice === 'decline') {
       try {
         await this.d.backend.respondRequest(team.id, requestId, { status: 'declined' });
       } catch {
         /* already cancelled or moved */
       }
-      this.sys(`You declined ${r.askerName}'s question.`);
-      return;
+      this.sys(`You declined ${r.askerName}'s question${by}.`);
+      return true;
     }
     if (choice === 'always') {
       this.d.store.allowAlways(team.id, r.askerUid);
-      this.sys(`You allowed ${r.askerName}'s question, and will allow their questions without asking for ${ALLOW_DAYS} days.`);
+      this.sys(`You allowed ${r.askerName}'s question${by}, and will allow their questions without asking for ${ALLOW_DAYS} days.`);
     } else {
-      this.sys(`You allowed ${r.askerName}'s question once.`);
+      this.sys(`You allowed ${r.askerName}'s question once${by}.`);
     }
     this.enqueue(r);
+    return true;
   }
 
   // ───────────────────────── asker-side cards
@@ -494,17 +528,10 @@ export class Engine {
   async setTaskStatus(taskId: string, status: TaskStatus, note?: string): Promise<void> {
     const team = this.s.team;
     const t = this.s.tasks.find((x) => x.id === taskId);
-    if (!team || !t) return;
-    if (t.status === status && note === undefined) {
-      this.sys(`T-${t.num} is already ${STATUS_WORD[status]}.`);
-      return;
-    }
+    const me = this.s.me;
+    if (!team || !t || !me) return;
     try {
-      await this.d.backend.updateTask(team.id, taskId, { status, note });
-      if (status === 'done' && t.status !== 'done') {
-        // Marking a task done tells the whole team.
-        await this.d.backend.sendBroadcast(team.id, `✓ T-${t.num} done by ${this.s.me?.name ?? 'someone'}: ${clip(t.text, 120)}`);
-      }
+      if (!(await changeTask(this.view(), t, status, note))) this.sys(`T-${t.num} is already ${STATUS_WORD[status]}.`);
     } catch (e) {
       this.sys(e instanceof BackendError ? e.message : "Couldn't update that task.");
     }
@@ -547,29 +574,15 @@ export class Engine {
           return { keepDraft: !(await this.askLocal(p.text)) };
         case 'read': {
           if (!p.target) return { keepDraft: !(await this.askLocal(p.question, `/read ${p.question}`)) };
-          const r = resolveMention(p.target, this.s.members);
-          if ('error' in r) {
-            this.sys(r.error);
-            return { keepDraft: true };
-          }
-          if (r.member.uid === this.s.me.uid) return { keepDraft: !(await this.askLocal(p.question, `/read ${p.question}`)) };
-          this.log('you', 'you', `/read @${r.member.name} ${p.question}`, `u:${this.now()}:${++this.counter}`);
-          await this.d.backend.createRequest(team.id, { targetUid: r.member.uid, targetName: r.member.name, question: p.question });
+          const target = findMember(this.view(), p.target);
+          if (target.uid === this.s.me.uid) return { keepDraft: !(await this.askLocal(p.question, `/read ${p.question}`)) };
+          this.log('you', 'you', `/read @${target.name} ${p.question}`, `u:${this.now()}:${++this.counter}`);
+          await askTeammate(this.view(), target.name, p.question);
           return {};
         }
-        case 'task': {
-          const people: Member[] = [];
-          for (const name of p.assignees) {
-            const r = resolveMention(name, this.s.members);
-            if ('error' in r) {
-              this.sys(r.error);
-              return { keepDraft: true };
-            }
-            people.push(r.member);
-          }
-          await this.d.backend.createTasks(team.id, people.map((m) => ({ assigneeUid: m.uid, assigneeName: m.name, text: p.text })));
+        case 'task':
+          await assignTasks(this.view(), p.assignees, p.text);
           return {};
-        }
         case 'broadcast':
           await this.d.backend.sendBroadcast(team.id, p.text);
           return {};
@@ -580,10 +593,18 @@ export class Engine {
           return {};
       }
     } catch (e) {
-      this.sys(e instanceof BackendError ? e.message : 'Something went wrong. Try again.');
+      this.sys(e instanceof BackendError || e instanceof OpsError ? e.message : 'Something went wrong. Try again.');
       return { keepDraft: true };
     }
     return {};
+  }
+
+  /** The team as the shared actions see it. */
+  private view() {
+    const team = this.s.team;
+    const me = this.s.me;
+    if (!team || !me) throw new BackendError('unavailable', 'Not connected to a team yet.');
+    return { backend: this.d.backend, teamId: team.id, me, members: this.s.members, tasks: this.s.tasks };
   }
 
   // ───────────────────────── private conversations (follow-ups and reviews)
@@ -697,7 +718,7 @@ export class Engine {
     const me = this.s.me!;
     if (sub === 'invite') {
       const inv = await this.d.backend.createInvite(team.id);
-      this.sys(`Invite code ${formatCode(inv.code)}. It works once and expires in 10 minutes.`);
+      this.sys(inviteLine(team.name, inv));
       return {};
     }
     if (sub === 'remove' || sub === 'promote') {
@@ -705,17 +726,13 @@ export class Engine {
         this.sys(`Say who: /team ${sub} @name.`);
         return { keepDraft: true };
       }
-      const r = resolveMention(target, this.s.members);
-      if ('error' in r) {
-        this.sys(r.error);
-        return { keepDraft: true };
-      }
+      const who = findMember(this.view(), target);
       if (sub === 'remove') {
-        await this.d.backend.removeMember(team.id, r.member.uid);
-        this.sys(`Removed ${r.member.name} from ${team.name}. They can no longer see team messages, tasks or ask questions.`);
+        await this.d.backend.removeMember(team.id, who.uid);
+        this.sys(`Removed ${who.name} from ${team.name}. They can no longer see team messages, tasks or ask questions.`);
       } else {
-        await this.d.backend.promoteMember(team.id, r.member.uid);
-        this.sys(`${r.member.name} is now a manager and can invite and remove people.`);
+        await this.d.backend.promoteMember(team.id, who.uid);
+        this.sys(`${who.name} is now a manager and can invite and remove people.`);
       }
       return {};
     }
@@ -733,14 +750,7 @@ export class Engine {
       return { keepDraft: true };
     }
     const now = this.now();
-    const lines = this.s.members.map((m) => {
-      const dot = isOnline(m, now) ? '●' : '○';
-      const who = m.uid === me.uid ? `${m.name} (you)` : m.name;
-      const detail = isOnline(m, now)
-        ? `${m.agent ?? 'no agent'}${m.project ? ` · ${m.project}` : ''}`
-        : `away ${ago(m.lastSeen, now).replace(' ago', '')}`;
-      return ` ${dot} ${who.padEnd(18)} ${m.role.padEnd(8)} ${detail}`;
-    });
+    const lines = this.s.members.map((m) => memberLine(m, me.uid, now));
     const hint = me.role === 'manager'
       ? '\nType /invite to add someone, /team remove @name to remove someone, /team promote @name to add a manager.'
       : '';
