@@ -2,7 +2,9 @@ import { Box, Text, useInput } from 'ink';
 import { useEffect, useRef, useState } from 'react';
 import { COMMANDS, activeMention, mentionName } from '../commands.js';
 import { isOnline, type Member } from '../types.js';
+import { StatusBar } from './chrome.js';
 import { applyEdit } from './editing.js';
+import { GLYPHS, personColor, theme } from './theme.js';
 
 export interface ComposerProps {
   members: Member[];
@@ -17,14 +19,19 @@ export interface ComposerProps {
   /** False while another part of the screen has keyboard focus. The draft stays. */
   active?: boolean;
   hint?: string;
+  /** Names the keyboard mode in the status bar (CHAT, TASKS). */
+  mode?: string;
   /** Put text back in the box (a message that was not sent). Ignored if the user already started typing. */
   restore?: { text: string; n: number };
 }
 
+/** The command and people menus show at most this many rows and scroll with the selection. */
+const MENU_ROWS = 8;
+
 const STRICT_NO_ARGS = ['leave', 'invite', 'tasks', 'threads', 'new', 'help', 'quit'];
 const OPTIONAL_ARGS = ['team', 'agent'];
 
-export function Composer({ members, meUid, history, now, onSubmit, onEmptyChange, onTab, placeholder, restore, active = true, hint }: ComposerProps) {
+export function Composer({ members, meUid, history, now, onSubmit, onEmptyChange, onTab, placeholder, restore, active = true, hint, mode = 'CHAT' }: ComposerProps) {
   const [value, setValue] = useState('');
   const [cursor, setCursor] = useState(0);
   const [sel, setSel] = useState(0);
@@ -43,6 +50,8 @@ export function Composer({ members, meUid, history, now, onSubmit, onEmptyChange
   const open: 'cmd' | 'mention' | null = menuClosed ? null : cmds.length ? 'cmd' : people.length ? 'mention' : null;
   const count = open === 'cmd' ? cmds.length : people.length;
   const shown = Math.min(sel, Math.max(0, count - 1));
+  const first = Math.max(0, Math.min(shown - MENU_ROWS + 1, count - MENU_ROWS));
+  const inView = (i: number) => i >= first && i < first + MENU_ROWS;
 
   useEffect(() => {
     onEmptyChange?.(value === '');
@@ -139,29 +148,40 @@ export function Composer({ members, meUid, history, now, onSubmit, onEmptyChange
 
   return (
     <Box flexDirection="column">
-      {open === 'cmd' &&
-        cmds.map((c, i) => (
-          <Text key={c.name} color={i === shown ? 'cyan' : undefined} bold={i === shown}>
-            {i === shown ? '› ' : '  '}
-            {`/${c.name}`.padEnd(12)}
-            <Text dimColor>{c.desc}</Text>
-          </Text>
-        ))}
-      {open === 'mention' &&
-        people.map((m, i) => (
-          <Text key={m.uid} color={i === shown ? 'cyan' : undefined} bold={i === shown}>
-            {i === shown ? '› ' : '  '}
-            <Text color={isOnline(m, now) ? 'green' : 'gray'}>{isOnline(m, now) ? '●' : '○'}</Text>
-            {` ${mentionName(m.name)}${m.uid === meUid ? ' (you)' : ''}`}
-            <Text dimColor>{isOnline(m, now) ? `  ${m.agent ?? 'no agent'}` : '  offline'}</Text>
-          </Text>
-        ))}
-      <Box borderStyle="round" borderColor={active ? 'cyan' : 'gray'} paddingX={1}>
-        <Text color="cyan">› </Text>
+      {open ? (
+        <Box flexDirection="column" borderStyle="round" borderColor={theme.border} paddingX={1}>
+          {first > 0 ? <Text color={theme.muted}>  ▲ {first} more</Text> : null}
+          {open === 'cmd' &&
+            cmds.map((c, i) => !inView(i) ? null : (
+              <Text key={c.name} wrap="truncate-end">
+                {i === shown ? <Text color={theme.focus}>{GLYPHS.pointer} </Text> : '  '}
+                <Text color={i === shown ? theme.focus : undefined} bold={i === shown}>{`/${c.name}`.padEnd(12)}</Text>
+                <Text color={theme.muted}>{c.desc}</Text>
+              </Text>
+            ))}
+          {open === 'mention' &&
+            people.map((m, i) => {
+              if (!inView(i)) return null;
+              const on = isOnline(m, now);
+              return (
+                <Text key={m.uid} wrap="truncate-end">
+                  {i === shown ? <Text color={theme.focus}>{GLYPHS.pointer} </Text> : '  '}
+                  <Text color={on ? theme.success : theme.muted}>{on ? GLYPHS.online : GLYPHS.offline}</Text>
+                  <Text color={personColor(m.name)} bold={i === shown}>{` ${mentionName(m.name)}`}</Text>
+                  {m.uid === meUid ? ' (you)' : ''}
+                  <Text color={theme.muted}>{on ? `  ${m.agent ?? 'no agent'}` : '  offline'}</Text>
+                </Text>
+              );
+            })}
+          {count > first + MENU_ROWS ? <Text color={theme.muted}>  ▼ {count - first - MENU_ROWS} more</Text> : null}
+        </Box>
+      ) : null}
+      <Box borderStyle="round" borderColor={active ? theme.focus : theme.border} paddingX={1}>
+        <Text color={active ? theme.focus : theme.muted}>{GLYPHS.prompt} </Text>
         {value === '' && placeholder ? (
           <Text>
-            <Text inverse> </Text>
-            <Text dimColor>{placeholder}</Text>
+            <Text inverse={active}> </Text>
+            <Text color={theme.muted}>{placeholder}</Text>
           </Text>
         ) : (
           <Text>
@@ -171,7 +191,7 @@ export function Composer({ members, meUid, history, now, onSubmit, onEmptyChange
           </Text>
         )}
       </Box>
-      <Text dimColor wrap="truncate-end">  {hint ?? '/ commands   @ teammates   enter send   ctrl+c quit'}</Text>
+      <StatusBar mode={mode} hint={hint ?? '/ commands   @ teammates   enter send   ctrl+c quit'} />
     </Box>
   );
 }

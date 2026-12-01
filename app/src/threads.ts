@@ -1,10 +1,10 @@
-import type { Backend } from './backend.js';
 import { BackendError } from './backend.js';
 import { resolveMention } from './commands.js';
 import type { EntryKind } from './config.js';
 import { clip } from './format.js';
+import type { TeamView } from './ops.js';
 import { parsePrUrl } from './pr.js';
-import type { Member, Task, Thread } from './types.js';
+import type { Member, Thread } from './types.js';
 
 export interface ThreadEntry {
   at: number;
@@ -54,13 +54,8 @@ export function unreadThreads(threads: Thread[], meUid: string, seen: Record<str
   return threads.filter((t) => t.status === 'open' && t.lastFromUid !== meUid && t.updatedAt > (seen[t.id] ?? 0));
 }
 
-export interface ThreadCtx {
-  backend: Backend;
-  teamId: string;
-  me: Member;
-  members: Member[];
-  tasks: Task[];
-}
+/** What starting a conversation needs to know about the team (the same view the shared actions use). */
+export type ThreadCtx = TeamView;
 
 const fail = (message: string): never => {
   throw new BackendError('invalid', message);

@@ -3,7 +3,9 @@ import { useEffect, useState } from 'react';
 import type { Engine } from '../engine.js';
 import { hhmm } from '../format.js';
 import type { Task, TaskStatus, Thread } from '../types.js';
+import { Header, StatusBar } from './chrome.js';
 import { applyEdit } from './editing.js';
+import { GLYPHS, theme } from './theme.js';
 import { FilterChips, GLYPH, Panel, TaskRows } from './Panels.js';
 import { FILTERS, buildRows, indexOfTask, taskRows, type TaskFilter } from './tasklist.js';
 import { wrap } from './textlayout.js';
@@ -134,27 +136,21 @@ export function TaskView({
 
   return (
     <Box flexDirection="column" height={size.rows - 1} width={size.columns}>
-      <Box justifyContent="space-between">
-        <Text wrap="truncate-end">
-          <Text bold color="cyan">◆ crewai</Text>
-          <Text dimColor>  {team} · {shortPath(folder)} · Tasks</Text>
-        </Text>
-        <Box flexShrink={0} marginLeft={2}>
-          <Text dimColor>esc back to chat</Text>
-        </Box>
-      </Box>
+      <Header team={team} section="Tasks" place={narrow ? undefined : shortPath(folder)}>
+        <Text color={theme.muted}><Text bold>esc</Text> back to chat</Text>
+      </Header>
       <Box flexGrow={1} flexBasis={0}>
         {showList ? (
           <Panel
-            title={`${tasks.length} TASKS`}
+            title={`Tasks · ${tasks.length}`}
             right={<FilterChips filter={filter} />}
-            color={pane === 'list' ? 'cyan' : 'gray'}
+            color={pane === 'list' ? theme.focus : theme.border}
             width={listW}
             flexShrink={0}
           >
             <Box ref={listRef} flexDirection="column" flexGrow={1} flexBasis={0} overflow="hidden">
               {rows.length === 0 ? (
-                <Text dimColor>{tasks.length === 0 ? 'No tasks yet.' : 'Nothing here. Press m.'}</Text>
+                <Text color={theme.muted}>{tasks.length === 0 ? 'No tasks yet. Assign one with /task @name what to do.' : 'Nothing here. Press m.'}</Text>
               ) : (
                 <TaskRows rows={rows} selId={selId} focused={pane === 'list'} cap={listH} meUid={meUid} filter={filter} />
               )}
@@ -163,9 +159,9 @@ export function TaskView({
         ) : null}
         {showDetail ? (
           <Panel
-            title={sel ? `T-${sel.num}` : 'TASK'}
+            title={sel ? `T-${sel.num}` : 'Task'}
             right={sel ? <Text color={GLYPH[sel.status].c}>{GLYPH[sel.status].g} {GLYPH[sel.status].word}</Text> : null}
-            color={pane === 'detail' ? 'cyan' : 'blue'}
+            color={pane === 'detail' ? theme.focus : theme.border}
             flexGrow={1}
             flexBasis={0}
             marginLeft={narrow ? 0 : 1}
@@ -180,43 +176,44 @@ export function TaskView({
                 </Box>
                 <Box flexDirection="column" flexShrink={0} marginTop={1}>
                   {lines.length > descH ? (
-                    <Text dimColor>lines {from + 1}–{from + shown.length} of {lines.length}{from < maxScroll ? ' · ↓ to read more' : ''}</Text>
+                    <Text color={theme.muted}>lines {from + 1}–{from + shown.length} of {lines.length}{from < maxScroll ? ' · ↓ to read more' : ''}</Text>
                   ) : null}
                   <Text>
-                    <Text dimColor>From </Text>{sel.assignerName}   <Text dimColor>To </Text>{sel.assigneeUid === meUid ? 'you' : sel.assigneeName}
+                    <Text color={theme.muted}>From </Text>{sel.assignerName}   <Text color={theme.muted}>To </Text>{sel.assigneeUid === meUid ? 'you' : sel.assigneeName}
                   </Text>
-                  <Box flexDirection="column" borderStyle="single" borderColor="gray" borderTop={false} borderRight={false} borderBottom={false} paddingLeft={1}>
+                  <Box flexDirection="column" borderStyle="single" borderColor={theme.border} borderTop={false} borderRight={false} borderBottom={false} paddingLeft={1}>
                     {timeline(sel).map((e) => (
-                      <Text key={e.at + e.text} wrap="truncate-end"><Text dimColor>{hhmm(e.at)}</Text>  {e.text}</Text>
+                      <Text key={e.at + e.text} wrap="truncate-end"><Text color={theme.muted}>{hhmm(e.at)}</Text>  {e.text}</Text>
                     ))}
                   </Box>
-                  <Text color="cyan" wrap="wrap">{actions.join('   ') || ' '}</Text>
+                  <Text color={theme.focus} wrap="wrap">{actions.join('   ') || ' '}</Text>
                   {asking ? (
-                    <Box borderStyle="round" borderColor="cyan" paddingX={1}>
+                    <Box borderStyle="round" borderColor={theme.focus} paddingX={1}>
                       <Text wrap="truncate-end">
-                        <Text color="cyan">? </Text>
+                        <Text color={theme.focus}>{GLYPHS.prompt} </Text>
                         {askText.slice(0, askCursor)}
                         <Text inverse>{askText.slice(askCursor, askCursor + 1) || ' '}</Text>
                         {askText.slice(askCursor + 1)}
                       </Text>
                     </Box>
                   ) : null}
-                  {asking ? <Text dimColor wrap="truncate-end">Goes only to the other person on this task. enter send · esc cancel</Text> : null}
-                  {!asking && notice ? <Text color="green" wrap="truncate-end">{notice}</Text> : null}
+                  {asking ? <Text color={theme.muted} wrap="truncate-end">Goes only to the other person on this task. enter send · esc cancel</Text> : null}
+                  {!asking && notice ? <Text color={theme.success} wrap="truncate-end">{notice}</Text> : null}
                 </Box>
                 </Box>
               </>
             ) : (
-              <Text dimColor>Pick a task on the left.</Text>
+              <Text color={theme.muted}>Pick a task on the left.</Text>
             )}
           </Panel>
         ) : null}
       </Box>
-      <Text dimColor wrap="truncate-end">
-        {pane === 'list'
-          ? `↑↓ choose · ${narrow ? 'enter open' : '→ detail'} · m view · v done · s d h x act · f ask · t follow-ups · esc back`
-          : '↑↓ read · ← list · s d h x act · esc back'}
-      </Text>
+      <StatusBar
+        mode="TASKS"
+        hint={pane === 'list'
+          ? `↑↓ choose · ${narrow ? 'enter open' : '→ detail'} · m view · v finished · s/d/h/x act · f ask · t follow-ups · esc back`
+          : '↑↓ read · ← list · s/d/h/x act · esc back'}
+      />
     </Box>
   );
 }

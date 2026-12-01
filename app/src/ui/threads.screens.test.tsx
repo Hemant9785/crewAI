@@ -20,11 +20,11 @@ describe('private conversations on screen', () => {
     const m = await w.mount(120, 30);
     await m.type('/threads');
     await m.type(KEY.enter);
-    await vi.waitFor(() => expect(m.frame()).toContain('0 CONVERSATIONS'));
+    await vi.waitFor(() => expect(m.frame()).toContain('Conversations · 0'));
     expect(flat(m.frame())).toContain('/followup T-4');
     expect(flat(m.frame())).toContain('/review link @name');
     await m.type(KEY.esc);
-    await vi.waitFor(() => expect(m.frame()).toContain('CONVERSATION'));
+    await vi.waitFor(() => expect(m.frame()).toContain('Conversation'));
   });
 
   it('badges a new question, lets you read and reply, and clears the badge once read', async () => {
@@ -37,7 +37,7 @@ describe('private conversations on screen', () => {
     await vi.waitFor(() => expect(m.frame()).toContain('✉ 1 new · /threads'));
     await m.type('/threads');
     await m.type(KEY.enter);
-    await vi.waitFor(() => expect(m.frame()).toContain('1 CONVERSATION'));
+    await vi.waitFor(() => expect(m.frame()).toContain('Conversation · 1'));
     expect(m.frame()).toContain('Hemant: Which'); // the row is cut to the list width
     await m.type(KEY.enter); // open it
     await vi.waitFor(() => expect(m.frame()).toContain('Follow-up · with Hemant'));
@@ -48,7 +48,7 @@ describe('private conversations on screen', () => {
     await vi.waitFor(() => expect(m.frame()).toContain('Use the new one'));
     await m.type(KEY.esc); // list
     await m.type(KEY.esc); // back to chat
-    await vi.waitFor(() => expect(m.frame()).toContain('CONVERSATION'));
+    await vi.waitFor(() => expect(m.frame()).toContain('Conversation'));
     expect(m.frame()).not.toContain('new · /threads');
   });
 
@@ -63,7 +63,7 @@ describe('private conversations on screen', () => {
     expect(m.frame()).not.toContain('private question');
     await m.type('/threads');
     await m.type(KEY.enter);
-    await vi.waitFor(() => expect(m.frame()).toContain('0 CONVERSATIONS'));
+    await vi.waitFor(() => expect(m.frame()).toContain('Conversations · 0'));
     expect(m.frame()).not.toContain('private question');
   });
 

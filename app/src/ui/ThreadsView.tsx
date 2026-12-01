@@ -1,12 +1,15 @@
 import { Box, Text, useInput } from 'ink';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { Engine } from '../engine.js';
 import { clip, hhmm } from '../format.js';
 import { openUrl } from '../openUrl.js';
 import { threadLabel } from '../threads.js';
 import type { Thread, ThreadMessage, Verdict } from '../types.js';
+import { Header, Pill, StatusBar } from './chrome.js';
 import { applyEdit } from './editing.js';
-import { Panel } from './Panels.js';
+import { GLYPHS, initials, personColor, theme } from './theme.js';
+import { INDENT, type Line } from './feed.js';
+import { LineText, Panel } from './Panels.js';
 import { wrap } from './textlayout.js';
 import { shortPath } from './useEngine.js';
 import { useHeight, type Size } from './useTerminal.js';
@@ -17,20 +20,26 @@ const VERDICTS: { v: Verdict; label: string }[] = [
   { v: 'approved', label: 'Approve' },
   { v: 'changes', label: 'Request changes' },
 ];
-const BADGE: Record<string, { text: string; color: string }> = {
-  approved: { text: 'approved', color: 'green' },
-  changes: { text: 'asked for changes', color: 'red' },
+const VERDICT: Record<string, { text: string; color: string }> = {
+  approved: { text: 'approved', color: theme.success },
+  changes: { text: 'asked for changes', color: theme.danger },
 };
 
-function bubbleLines(m: ThreadMessage, width: number, meUid: string): { t: string; color?: string; bold?: boolean; dim?: boolean }[][] {
-  const out: { t: string; color?: string; bold?: boolean; dim?: boolean }[][] = [];
-  const badge = BADGE[m.verdict];
-  out.push([
-    { t: hhmm(m.createdAt) + '  ', dim: true },
-    { t: m.fromUid === meUid ? 'you' : m.fromName, bold: true, color: m.fromUid === meUid ? 'cyan' : 'magenta' },
-    ...(badge ? [{ t: '  ' + badge.text, color: badge.color, bold: true }] : []),
-  ]);
-  for (const l of wrap(m.text, Math.max(8, width - 7))) out.push([{ t: '       ' }, { t: l }]);
+/** One message: badge, name, verdict and time on the first line, the text indented under the name. */
+function bubbleLines(m: ThreadMessage, width: number, meUid: string): Line[] {
+  const mine = m.fromUid === meUid;
+  const name = mine ? 'you' : m.fromName;
+  const color = mine ? theme.brand : personColor(m.fromName);
+  const verdict = VERDICT[m.verdict];
+  const head: Line = [
+    { t: ` ${initials(m.fromName)} `, bg: color, color: theme.onPill, bold: true },
+    { t: '  ' },
+    { t: name, bold: true, color },
+    ...(verdict ? [{ t: '  ' }, { t: ` ${verdict.text} `, bg: verdict.color, color: theme.onPill, bold: true }] : []),
+  ];
+  const used = head.reduce((n, x) => n + x.t.length, 0);
+  const out: Line[] = [[...head, { t: ' '.repeat(Math.max(2, width - used - 5)) }, { t: hhmm(m.createdAt), color: theme.muted }]];
+  for (const l of wrap(m.text, Math.max(8, width - INDENT))) out.push([{ t: ' '.repeat(INDENT) }, { t: l }]);
   out.push([{ t: '' }]);
   return out;
 }
@@ -141,20 +150,14 @@ export function ThreadsView({
 
   return (
     <Box flexDirection="column" height={size.rows - 1} width={size.columns}>
-      <Box justifyContent="space-between">
-        <Text wrap="truncate-end">
-          <Text bold color="cyan">◆ crewai</Text>
-          <Text dimColor>  {team} · {shortPath(folder)} · {taskId ? 'Follow-ups' : 'Conversations'}</Text>
-        </Text>
-        <Box flexShrink={0} marginLeft={2}>
-          <Text dimColor>esc back</Text>
-        </Box>
-      </Box>
+      <Header team={team} section={taskId ? 'Follow-ups' : 'Conversations'} place={narrow ? undefined : shortPath(folder)}>
+        <Text color={theme.muted}><Text bold>esc</Text> back</Text>
+      </Header>
       <Box flexGrow={1} flexBasis={0}>
         {showList ? (
-          <Panel title={`${shown.length} CONVERSATION${shown.length === 1 ? '' : 'S'}`} color={pane === 'list' ? 'cyan' : 'gray'} width={listW} flexShrink={0}>
+          <Panel title={`${shown.length === 1 ? 'Conversation' : 'Conversations'} · ${shown.length}`} color={pane === 'list' ? theme.focus : theme.border} width={listW} flexShrink={0}>
             {shown.length === 0 ? (
-              <Text dimColor wrap="wrap">
+              <Text color={theme.muted} wrap="wrap">
                 Nothing yet. Ask about a task with /followup T-4 your question, or share a pull request with /review link @name comments.
               </Text>
             ) : (
@@ -162,8 +165,8 @@ export function ThreadsView({
                 const on = t.id === sel?.id;
                 return (
                   <Text key={t.id} wrap="truncate-end" inverse={on && pane === 'list'} bold={on && pane !== 'list'} dimColor={t.status === 'closed'}>
-                    {unreadIds.has(t.id) ? <Text color="cyan">● </Text> : '  '}
-                    {t.kind === 'review' ? '⎇ ' : '✉ '}
+                    {unreadIds.has(t.id) ? <Text color={theme.focus}>{GLYPHS.online} </Text> : '  '}
+                    <Text color={t.kind === 'review' ? theme.info : theme.muted}>{t.kind === 'review' ? GLYPHS.review : GLYPHS.mail} </Text>
                     {threadLabel(t)} · {t.lastFromUid === meUid ? 'you' : t.lastFromName}: {clip(t.lastText, 80)}
                   </Text>
                 );
@@ -173,54 +176,46 @@ export function ThreadsView({
         ) : null}
         {showDetail ? (
           <Panel
-            title={sel ? threadLabel(sel) : 'CONVERSATION'}
-            right={sel ? <Text color={closed ? 'gray' : 'green'}>{closed ? 'closed' : 'open'}</Text> : null}
-            color={pane === 'detail' ? 'cyan' : 'blue'}
+            title={sel ? threadLabel(sel) : 'Conversation'}
+            right={sel ? <Pill color={closed ? theme.muted : theme.success}>{closed ? 'closed' : 'open'}</Pill> : null}
+            color={pane === 'detail' ? theme.focus : theme.border}
             flexGrow={1}
             flexBasis={0}
             marginLeft={narrow ? 0 : 1}
           >
             {sel ? (
               <>
-                <Text dimColor wrap="truncate-end">
+                <Text color={theme.muted} wrap="truncate-end">
                   {sel.kind === 'review' ? 'Review' : 'Follow-up'} · with {sel.participantNames.filter((_, i) => sel.participants[i] !== meUid).join(', ')}
                   {sel.taskNum ? ` · task T-${sel.taskNum}` : ''}
                 </Text>
                 {sel.prUrl ? (
                   <Text wrap="truncate-end">
-                    <Text color="blue">⎇ {sel.prUrl}</Text>
-                    <Text dimColor>  ctrl+o opens it</Text>
+                    <Text color={theme.info}>{GLYPHS.review} {sel.prUrl}</Text>
+                    <Text color={theme.muted}>  ctrl+o opens it</Text>
                   </Text>
                 ) : null}
                 <Box ref={bodyRef} flexDirection="column" flexGrow={1} flexBasis={0} overflow="hidden" justifyContent="flex-end" marginTop={1}>
-                  {visible.map((l, i) => (
-                    <Text key={i} wrap="truncate-end">
-                      {l.length === 1 && l[0]!.t === ''
-                        ? ' '
-                        : l.map((s, j) => (
-                            <Text key={j} color={s.color} bold={s.bold} dimColor={s.dim}>{s.t}</Text>
-                          ))}
-                    </Text>
-                  ))}
+                  {visible.map((l, i) => <LineText key={i} line={l} />)}
                 </Box>
-                {up > 0 ? <Text color="yellow">↓ older messages shown · pgdn for the latest</Text> : null}
+                {up > 0 ? <Text color={theme.warn}>↓ older messages shown · pgdn for the latest</Text> : null}
                 {isReviewer && !closed ? (
                   <Text>
                     {VERDICTS.map((x, i) => (
                       <Text key={x.v}>
-                        {i === verdictIx ? <Text inverse color="cyan"> {x.label} </Text> : <Text dimColor> {x.label} </Text>}
+                        {i === verdictIx ? <Text backgroundColor={theme.focus} color={theme.onPill} bold> {x.label} </Text> : <Text color={theme.muted}> {x.label} </Text>}
                       </Text>
                     ))}
-                    <Text dimColor>  tab to choose</Text>
+                    <Text color={theme.muted}>  tab to choose</Text>
                   </Text>
                 ) : null}
-                <Box borderStyle="round" borderColor={closed ? 'gray' : pane === 'detail' ? 'cyan' : 'gray'} paddingX={1} flexShrink={0}>
+                <Box borderStyle="round" borderColor={!closed && pane === 'detail' ? theme.focus : theme.border} paddingX={1} flexShrink={0}>
                   {closed ? (
-                    <Text dimColor>This conversation is closed.{isAuthor ? ' ctrl+x reopens it.' : ''}</Text>
+                    <Text color={theme.muted}>This conversation is closed.{isAuthor ? ' ctrl+x reopens it.' : ''}</Text>
                   ) : (
                     <Text wrap="truncate-end">
-                      <Text color="cyan">› </Text>
-                      {text === '' && pane !== 'detail' ? <Text dimColor>enter to reply</Text> : (
+                      <Text color={theme.focus}>{GLYPHS.prompt} </Text>
+                      {text === '' && pane !== 'detail' ? <Text color={theme.muted}>enter to reply</Text> : (
                         <>
                           {before}
                           <Text inverse={pane === 'detail'}>{at}</Text>
@@ -230,19 +225,20 @@ export function ThreadsView({
                     </Text>
                   )}
                 </Box>
-                {notice ? <Text color="red" wrap="truncate-end">{notice}</Text> : null}
+                {notice ? <Text color={theme.danger} wrap="truncate-end">{notice}</Text> : null}
               </>
             ) : (
-              <Text dimColor>Pick a conversation on the left.</Text>
+              <Text color={theme.muted}>Pick a conversation on the left.</Text>
             )}
           </Panel>
         ) : null}
       </Box>
-      <Text dimColor wrap="truncate-end">
-        {pane === 'list'
+      <StatusBar
+        mode={pane === 'list' ? 'THREADS' : 'REPLY'}
+        hint={pane === 'list'
           ? '↑↓ choose · enter open · esc back'
           : `enter send · esc ${text ? 'clear' : 'list'} · pgup/pgdn scroll${isReviewer ? ' · tab verdict' : ''}${sel?.prUrl ? ' · ctrl+o open link' : ''}${isAuthor ? ' · ctrl+x close' : ''}`}
-      </Text>
+      />
     </Box>
   );
 }

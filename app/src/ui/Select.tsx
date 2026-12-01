@@ -1,5 +1,7 @@
 import { Box, Text, useInput } from 'ink';
 import { useState } from 'react';
+import { StatusBar } from './chrome.js';
+import { GLYPHS, theme } from './theme.js';
 
 export interface SelectOption {
   label: string;
@@ -24,13 +26,13 @@ export function Select({
   return (
     <Box flexDirection="column">
       {options.map((o, n) => (
-        <Text key={`${n}-${o.label}`} color={n === i ? 'cyan' : undefined} bold={n === i}>
-          {n === i ? '› ' : '  '}
-          {o.label}
-          {o.hint ? <Text dimColor>{`   ${o.hint}`}</Text> : null}
+        <Text key={`${n}-${o.label}`} wrap="truncate-end">
+          {n === i ? <Text color={theme.focus}>{GLYPHS.pointer} </Text> : '  '}
+          <Text color={n === i ? theme.focus : undefined} bold={n === i}>{o.label}</Text>
+          {o.hint ? <Text color={theme.muted}>{`   ${o.hint}`}</Text> : null}
         </Text>
       ))}
-      {footer ? <Text dimColor>{footer}</Text> : null}
+      {footer ? <Box marginTop={1}><StatusBar hint={footer} /></Box> : null}
     </Box>
   );
 }

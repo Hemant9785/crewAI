@@ -7,7 +7,9 @@ import { Engine } from '../engine.js';
 import type { AgentName, Team } from '../types.js';
 import { Chat } from './Chat.js';
 import { Onboarding } from './Onboarding.js';
+import { Brand } from './chrome.js';
 import { Resume } from './Resume.js';
+import { GLYPHS, theme } from './theme.js';
 
 export interface AppProps {
   backend: Backend;
@@ -138,12 +140,12 @@ export function App({ backend, store, runner, folder, holder, engineOptions }: A
     { isActive: phase === 'offline' },
   );
 
-  if (phase === 'loading') return <Text color="yellow">◌ Connecting…</Text>;
+  if (phase === 'loading') return <Text><Brand /><Text color={theme.warn}>  {GLYPHS.busy} Connecting…</Text></Text>;
   if (phase === 'offline') {
     return (
       <Box flexDirection="column">
-        <Text color="yellow">◌ {offlineMsg} Retrying every few seconds…</Text>
-        <Text dimColor>Your team ({store.settings().teamName || 'saved team'}) is kept. Press q to quit.</Text>
+        <Text><Brand /><Text color={theme.warn}>  {GLYPHS.busy} {offlineMsg} Retrying every few seconds…</Text></Text>
+        <Text color={theme.muted}>Your team ({store.settings().teamName || 'saved team'}) is kept. Press q to quit.</Text>
       </Box>
     );
   }

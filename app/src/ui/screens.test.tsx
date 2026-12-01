@@ -8,7 +8,7 @@ describe('wide layout (split view)', () => {
     const w = await world(20);
     const m = await w.mount(140, 60); // tall enough to see every group
     const f = m.frame();
-    for (const part of ['TEAM', 'TASKS · 20', 'CONVERSATION', 'NEEDS HELP · 1', 'IN PROGRESS · 3', 'TO DO']) expect(f).toContain(part);
+    for (const part of ['╭─ Team ', 'Tasks · 20', 'Conversation', 'NEEDS HELP · 1', 'IN PROGRESS · 3', 'TO DO']) expect(f).toContain(part);
     expect(f).toContain('✓ 5 done');
     expect(f).toContain('show (v)'); // finished tasks stay collapsed
     expect(f).toContain('mine');
@@ -57,7 +57,7 @@ describe('wide layout (split view)', () => {
     expect(f).toContain('[d] Done');
     expect(f.split('\n').every((l) => l.length <= 140)).toBe(true);
     await m.type(KEY.esc);
-    await vi.waitFor(() => expect(m.frame()).toContain('CONVERSATION'));
+    await vi.waitFor(() => expect(m.frame()).toContain('Conversation'));
   });
 
   it('marks a task done from the panel and tells the team', async () => {
@@ -102,13 +102,13 @@ describe('narrower terminals', () => {
     const w = await world(8);
     const m = await w.mount(100);
     const f = m.frame();
-    expect(f).not.toContain('TEAM');
+    expect(f).not.toContain('╭─ Team ');
     expect(f).toMatch(/tasks ▸ \d+ · ! \d+ · ○ \d+ · ✓ \d+/);
     await m.type(KEY.tab);
     await vi.waitFor(() => expect(m.frame()).toContain('esc back to chat'));
-    expect(m.frame()).toContain('8 TASKS');
+    expect(m.frame()).toContain('Tasks · 8');
     await m.type(KEY.esc);
-    await vi.waitFor(() => expect(m.frame()).toContain('CONVERSATION'));
+    await vi.waitFor(() => expect(m.frame()).toContain('Conversation'));
   });
 
   it('is one column under 80 columns, with a summary line and a list then detail flow', async () => {
@@ -117,13 +117,13 @@ describe('narrower terminals', () => {
     expect(m.frame()).toMatch(/\d+ online · \d+ open tasks · \/tasks/);
     await m.type('/tasks');
     await m.type(KEY.enter);
-    await vi.waitFor(() => expect(m.frame()).toContain('5 TASKS'));
+    await vi.waitFor(() => expect(m.frame()).toContain('Tasks · 5'));
     expect(m.frame()).not.toContain('From Boss'); // list only
     await m.type(KEY.enter);
     await vi.waitFor(() => expect(m.frame()).toContain('From Boss'));
-    expect(m.frame()).not.toContain('5 TASKS'); // detail only
+    expect(m.frame()).not.toContain('Tasks · 5'); // detail only
     await m.type(KEY.esc);
-    await vi.waitFor(() => expect(m.frame()).toContain('5 TASKS'));
+    await vi.waitFor(() => expect(m.frame()).toContain('Tasks · 5'));
     expect(m.frame().split('\n').every((l) => l.length <= 70)).toBe(true);
   });
 
@@ -141,7 +141,7 @@ describe('narrower terminals', () => {
     const hem = w.cloud.backendFor('u-Hemant');
     await hem.createRequest(w.team.id, { targetUid: 'u-boss', targetName: 'Boss', question: 'how is auth done?' });
     const m = await w.mount(140);
-    await vi.waitFor(() => expect(m.frame()).toContain('NEEDS YOU · 1'));
+    await vi.waitFor(() => expect(m.frame()).toContain('Needs you · 1'));
     expect(m.frame()).toContain('Hemant asks about your');
   });
 });

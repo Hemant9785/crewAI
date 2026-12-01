@@ -117,5 +117,5 @@ it('draws exactly the same screen as Ink does, after every frame, with far fewer
   expect(compared).toBeGreaterThan(15); // many frames were checked
   expect(outB.bytes).toBeLessThan(bytesA * 0.4); // about 4x less overall, 25x less while typing
   const finalScreen = screenOf(termB, curRows).join('\n');
-  expect(finalScreen).toContain('CONVERSATION');
+  expect(finalScreen).toContain('Conversation');
 }, 60000);

@@ -26,6 +26,12 @@ is open), then `app/README.md`. The app lives in `app/`. Everything else in the 
   `memoryBackend.ts` and `firebaseBackend.ts`, add the matching rules in `firestore.rules`, and add a shared
   contract test (`src/testing/`) that runs against both, including the emulator.
 - Keep the UI (`src/ui/`), the engine (`src/engine.ts`), parsing (`src/commands.ts`) and the backends separate.
+  `src/engine.ts` is a facade: it owns the lifecycle and routes commands; the work lives in `src/engine/`
+  (`core` shared state and chat log, `responder` teammates' questions to this laptop, `asking`, `agentControl`,
+  `teamControl`, `conversations`, `chatLog`, `bridge` for the `crewai` command). Add behaviour to the part it
+  belongs to and keep the `Engine` public API stable; the UI, `cliRun.ts` and the tests use only that.
+- Screens take colours and glyphs from `src/ui/theme.ts` and shared chrome (`Header`, `StatusBar`, `Pill`) from
+  `src/ui/chrome.tsx`. Do not use raw colour names in screens.
 - Add negative tests: malformed, unauthorized, duplicated and out-of-order input.
 - Run `npx tsc --noEmit` and `npm test` in `app/` before committing. Run `npm run emulators` when rules change.
   CI runs the tests with a CI flag set; `vitest.config.ts` handles that.

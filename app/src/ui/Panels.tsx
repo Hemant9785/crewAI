@@ -4,19 +4,40 @@ import { clip, ago } from '../format.js';
 import { isOnline, type Member, type Task } from '../types.js';
 import type { Line } from './feed.js';
 import { peek, buildRows, counts, indexOfTask, windowRows, FILTERS, type Row, type TaskFilter } from './tasklist.js';
-import { wrap } from './textlayout.js';
+import { GLYPHS, personColor, theme } from './theme.js';
 import { useHeight } from './useTerminal.js';
 
+/**
+ * A framed area with its title set into the top edge: ╭─ Title ───── right ─╮.
+ * `color` is the edge colour; pass theme.focus while the panel has the keyboard.
+ */
 export function Panel({
-  title, right, color = 'gray', children, ...rest
+  title, right, color = theme.border, children, ...rest
 }: { title: ReactNode; right?: ReactNode; color?: string; children?: ReactNode } & BoxProps) {
+  const plain = color === theme.border;
   return (
-    <Box flexDirection="column" borderStyle="round" borderColor={color} paddingX={1} {...rest}>
-      <Box justifyContent="space-between">
-        <Text bold color={color === 'gray' ? undefined : color} dimColor={color === 'gray'}>{title}</Text>
-        {right}
+    <Box flexDirection="column" overflow="hidden" {...rest}>
+      <Box height={1} flexShrink={0}>
+        <Text color={color}>╭─ </Text>
+        <Box flexShrink={0}>
+          <Text bold color={plain ? undefined : color}>{title}</Text>
+        </Box>
+        <Text> </Text>
+        <Box flexGrow={1} flexShrink={1} flexBasis={0} height={1} overflow="hidden">
+          <Text color={color}>{'─'.repeat(400)}</Text>
+        </Box>
+        {right ? (
+          <Box flexShrink={0}>
+            <Text> </Text>
+            {right}
+            <Text> </Text>
+          </Box>
+        ) : null}
+        <Text color={color}>─╮</Text>
       </Box>
-      {children}
+      <Box flexDirection="column" flexGrow={1} borderStyle="round" borderTop={false} borderColor={color} paddingX={1}>
+        {children}
+      </Box>
     </Box>
   );
 }
@@ -26,7 +47,7 @@ export function LineText({ line }: { line: Line }) {
   return (
     <Text wrap="truncate-end">
       {line.map((s, i) => (
-        <Text key={i} color={s.color} bold={s.bold} dimColor={s.dim}>{s.t}</Text>
+        <Text key={i} color={s.color} backgroundColor={s.bg} bold={s.bold} dimColor={s.dim}>{s.t}</Text>
       ))}
     </Text>
   );
@@ -35,7 +56,7 @@ export function LineText({ line }: { line: Line }) {
 // ───────────────────────── conversation
 
 export function ConversationPanel({
-  lines, scroll, onHeight, focusedColor = 'gray', ...rest
+  lines, scroll, onHeight, focusedColor = theme.border, ...rest
 }: { lines: Line[]; scroll: number; onHeight: (h: number) => void; focusedColor?: string } & BoxProps) {
   const [ref, h] = useHeight(10);
   useEffect(() => onHeight(h), [h]);
@@ -44,18 +65,38 @@ export function ConversationPanel({
   const visible = lines.slice(start, end);
   const newer = lines.length - end;
   const right = scroll > 0
-    ? <Text color="yellow">↓ {newer} newer · pgdn</Text>
-    : start > 0 ? <Text dimColor>↑ {start} earlier · pgup</Text> : null;
+    ? <Text color={theme.warn}>↓ {newer} newer · pgdn</Text>
+    : start > 0 ? <Text color={theme.muted}>↑ {start} earlier · pgup</Text> : null;
   return (
-    <Panel title="CONVERSATION" right={right} color={focusedColor} flexGrow={1} flexBasis={0} {...rest}>
+    <Panel title="Conversation" right={right} color={focusedColor} flexGrow={1} flexBasis={0} {...rest}>
       <Box ref={ref} flexDirection="column" flexGrow={1} flexBasis={0} overflow="hidden" justifyContent="flex-end">
         {visible.length === 0 ? (
-          <Text dimColor>Nothing yet. Type / for commands, @ to pick a teammate. Plain text asks your own agent about this folder.</Text>
+          <EmptyConversation />
         ) : (
           visible.map((l, i) => <LineText key={start + i} line={l} />)
         )}
       </Box>
     </Panel>
+  );
+}
+
+function EmptyConversation() {
+  const tip = (key: string, text: string) => (
+    <Text wrap="truncate-end">
+      <Text color={theme.focus} bold>{`  ${key}`.padEnd(16)}</Text>
+      <Text color={theme.muted}>{text}</Text>
+    </Text>
+  );
+  return (
+    <Box flexDirection="column">
+      <Text bold>Nothing here yet.</Text>
+      <Text color={theme.muted}>Plain text asks your own agent about this folder. A few things to try:</Text>
+      <Text> </Text>
+      {tip('/read @name', "ask a teammate's agent about their project")}
+      {tip('/task @name', 'assign work; finished tasks are announced')}
+      {tip('/broadcast', 'tell the whole team')}
+      {tip('/', 'every command')}
+    </Box>
   );
 }
 
@@ -71,18 +112,24 @@ export function TeamPanel({ members, me, now, max = 6 }: { members: Member[]; me
   });
   const shown = sorted.slice(0, max);
   return (
-    <Panel title="TEAM" right={<Text dimColor>{members.length}</Text>} flexShrink={0}>
+    <Panel title="Team" right={<Text color={theme.muted}>{members.filter((m) => isOnline(m, now)).length}/{members.length} online</Text>} flexShrink={0}>
       {shown.map((m) => {
         const on = isOnline(m, now);
+        const you = m.uid === me?.uid;
+        const detail = on ? (you ? m.role : m.agent ?? '') : ago(m.lastSeen, now).replace(' ago', '');
         return (
-          <Text key={m.uid} wrap="truncate-end">
-            <Text color={on ? 'green' : 'gray'}>{on ? '●' : '○'}</Text>
-            <Text dimColor={!on}> {m.uid === me?.uid ? 'you' : m.name}</Text>
-            <Text dimColor>{on ? (m.uid === me?.uid ? `  ${m.role}` : m.agent ? `  ${m.agent}` : '') : ` · ${ago(m.lastSeen, now).replace(' ago', '')}`}</Text>
-          </Text>
+          <Box key={m.uid} justifyContent="space-between">
+            <Text wrap="truncate-end">
+              <Text color={on ? theme.success : theme.muted}>{on ? GLYPHS.online : GLYPHS.offline}</Text>
+              <Text color={on ? personColor(m.name) : theme.muted} bold={you}> {you ? 'you' : m.name}</Text>
+            </Text>
+            <Box flexShrink={0} marginLeft={1}>
+              <Text color={theme.muted}>{detail}</Text>
+            </Box>
+          </Box>
         );
       })}
-      {members.length > max ? <Text dimColor>+{members.length - max} more</Text> : null}
+      {members.length > max ? <Text color={theme.muted}>+{members.length - max} more</Text> : null}
     </Panel>
   );
 }
@@ -91,10 +138,10 @@ export function TeamPanel({ members, me, now, max = 6 }: { members: Member[]; me
 
 export const GLYPH: Record<Task['status'], { g: string; c: string; word: string }> = {
   todo: { g: '○', c: 'white', word: 'to do' },
-  in_progress: { g: '▸', c: 'blue', word: 'in progress' },
-  needs_help: { g: '!', c: 'red', word: 'needs help' },
-  done: { g: '✓', c: 'green', word: 'done' },
-  cancelled: { g: '✗', c: 'gray', word: 'cancelled' },
+  in_progress: { g: '▸', c: theme.info, word: 'in progress' },
+  needs_help: { g: '!', c: theme.danger, word: 'needs help' },
+  done: { g: '✓', c: theme.success, word: 'done' },
+  cancelled: { g: '✗', c: theme.muted, word: 'cancelled' },
 };
 
 const countTasks = (rows: Row[]) => rows.reduce((n, r) => n + (r.kind === 'task' ? 1 : 0), 0);
@@ -110,19 +157,19 @@ export function TaskRows({
   const selected = (rows[selIdx] as { task?: Task } | undefined)?.task?.id;
   return (
     <>
-      {w.above > 0 ? <Text dimColor>▲ {aboveTasks > 0 ? aboveTasks : w.above} more</Text> : null}
+      {w.above > 0 ? <Text color={theme.muted}>▲ {aboveTasks > 0 ? aboveTasks : w.above} more</Text> : null}
       {w.rows.map((r, i) => {
         if (r.kind === 'group') {
           return (
-            <Text key={`g${r.id}`} bold color={r.color === 'white' ? undefined : r.color} dimColor={r.color === 'white'} wrap="truncate-end">
+            <Text key={`g${r.id}`} bold color={r.color === 'white' ? theme.muted : r.color} wrap="truncate-end">
               {r.label} · {r.count}
             </Text>
           );
         }
         if (r.kind === 'done') {
           return (
-            <Text key="done" color="green" wrap="truncate-end">
-              ✓ {r.count} done <Text dimColor>· {r.expanded ? 'hide' : 'show'} (v)</Text>
+            <Text key="done" color={theme.success} wrap="truncate-end">
+              ✓ {r.count} done <Text color={theme.muted}>· {r.expanded ? 'hide' : 'show'} (v)</Text>
             </Text>
           );
         }
@@ -132,12 +179,12 @@ export function TaskRows({
         const { g, c } = GLYPH[t.status];
         return (
           <Text key={t.id} wrap="truncate-end" inverse={focused && sel} bold={sel && !focused}>
-            {sel ? '›' : ' '}
-            <Text color={c}>{g}</Text> T-{t.num} {who}{clip(t.text, 300)}
+            {sel ? <Text color={theme.focus}>{GLYPHS.pointer}</Text> : ' '}
+            <Text color={c}>{g}</Text> <Text color={theme.muted}>T-{t.num}</Text> {who}{clip(t.text, 300)}
           </Text>
         );
       })}
-      {w.below > 0 ? <Text dimColor>▼ {belowTasks > 0 ? belowTasks : w.below} more</Text> : null}
+      {w.below > 0 ? <Text color={theme.muted}>▼ {belowTasks > 0 ? belowTasks : w.below} more</Text> : null}
     </>
   );
 }
@@ -147,7 +194,9 @@ export function FilterChips({ filter }: { filter: TaskFilter }) {
     <Text>
       {FILTERS.map((f) => (
         <Text key={f}>
-          {filter === f ? <Text inverse color="cyan"> {f[0]!.toUpperCase() + f.slice(1)} </Text> : <Text dimColor> {f[0]!.toUpperCase() + f.slice(1)} </Text>}
+          {filter === f
+            ? <Text backgroundColor={theme.focus} color={theme.onPill} bold> {f[0]!.toUpperCase() + f.slice(1)} </Text>
+            : <Text color={theme.muted}> {f[0]!.toUpperCase() + f.slice(1)} </Text>}
         </Text>
       ))}
     </Text>
@@ -166,9 +215,9 @@ export function TasksPanel({
   const lines = sel ? peek(sel, innerWidth) : [];
   return (
     <Panel
-      title={`TASKS · ${tasks.length}`}
-      right={<Text dimColor>{c.mine} mine</Text>}
-      color={focused ? 'cyan' : 'blue'}
+      title={`Tasks · ${tasks.length}`}
+      right={<Text color={theme.muted}>{c.mine} mine</Text>}
+      color={focused ? theme.focus : theme.border}
       flexGrow={1}
       flexBasis={0}
       {...rest}
@@ -176,18 +225,18 @@ export function TasksPanel({
       <FilterChips filter={filter} />
       <Box ref={ref} flexDirection="column" flexGrow={1} flexBasis={0} overflow="hidden">
         {rows.length === 0 ? (
-          <Text dimColor>{tasks.length === 0 ? 'No tasks yet. Try /task @name what to do.' : 'Nothing here. Press m for another view.'}</Text>
+          <Text color={theme.muted}>{tasks.length === 0 ? 'No tasks yet. Try /task @name what to do.' : 'Nothing here. Press m for another view.'}</Text>
         ) : (
           <TaskRows rows={rows} selId={selId} focused={focused} cap={h} meUid={meUid} filter={filter} />
         )}
       </Box>
-      <Box flexDirection="column" flexShrink={0} height={5} borderStyle="single" borderColor="gray" borderLeft={false} borderRight={false} borderBottom={false}>
-        <Text dimColor wrap="truncate-end">
+      <Box flexDirection="column" flexShrink={0} height={5} borderStyle="single" borderColor={theme.border} borderLeft={false} borderRight={false} borderBottom={false}>
+        <Text color={theme.muted} wrap="truncate-end">
           {sel ? `T-${sel.num} · ${sel.assigneeUid === meUid ? 'you' : sel.assigneeName} · from ${sel.assignerName}` : ' '}
         </Text>
         <Text wrap="truncate-end">{lines[0] ?? ' '}</Text>
         <Text wrap="truncate-end">{lines[1] ?? ' '}</Text>
-        <Text color={focused ? 'blue' : undefined} dimColor={!focused}>{sel ? (focused ? 'enter to open' : 'tab to focus') : ' '}</Text>
+        <Text color={focused ? theme.focus : theme.muted}>{sel ? (focused ? 'enter to open' : 'tab to focus') : ' '}</Text>
       </Box>
     </Panel>
   );

@@ -5,7 +5,9 @@ import { BackendError } from '../backend.js';
 import type { PastTeam } from '../config.js';
 import { validName, type AgentName, type Team } from '../types.js';
 import { LineInput } from './LineInput.js';
+import { Brand } from './chrome.js';
 import { Select } from './Select.js';
+import { GLYPHS, theme } from './theme.js';
 import { shortPath } from './useEngine.js';
 
 type Step = 'name' | 'mode' | 'code' | 'teamName' | 'working';
@@ -66,21 +68,33 @@ export function Onboarding({
     setStep(rest.length || name ? 'mode' : 'name');
   }
 
-  const mark = (done: boolean, active: boolean) => (done ? <Text color="green">✓</Text> : active ? <Text color="cyan">●</Text> : <Text dimColor>○</Text>);
+  const mark = (done: boolean, active: boolean) => (done
+    ? <Text color={theme.success}>{GLYPHS.ok}</Text>
+    : active ? <Text color={theme.focus}>{GLYPHS.online}</Text> : <Text color={theme.muted}>{GLYPHS.offline}</Text>);
   const teamDone = step === 'working';
+  const row = (done: boolean, active: boolean, n: number, label: string, detail: string) => (
+    <Text wrap="truncate-end">
+      {'  '}{mark(done, active)}<Text color={theme.muted}>  {n}  </Text>
+      <Text bold={active}>{label.padEnd(10)}</Text>
+      <Text color={theme.muted}>{detail}</Text>
+    </Text>
+  );
   return (
     <Box flexDirection="column" marginTop={1}>
       <Text>
-        <Text bold>crewai</Text>
-        <Text dimColor>{past.length ? ' choose a team' : notice ? ' join or create a team' : ' first run'}</Text>
+        <Brand />
+        <Text color={theme.muted}>  Team chat for coding agents</Text>
+        <Text color={theme.muted}>{past.length ? ' · choose a team' : notice ? ' · join or create a team' : ' · first run'}</Text>
       </Text>
-      {notice ? <Text color="yellow">{notice}</Text> : null}
-      <Text>{past.length ? 'Go back to a team, or join or create another.' : 'Welcome. A few quick steps, about a minute.'}</Text>
-      <Box flexDirection="column" marginY={1}>
-        <Text>{mark(true, false)} 1  Sign in   <Text dimColor>this device</Text></Text>
-        <Text>{mark(teamDone, step !== 'working')} 2  Team      <Text dimColor>{name ? `as ${name}` : 'your name, then join or create'}</Text></Text>
-        <Text>{mark(false, false)} 3  Project   <Text dimColor>this folder: {shortPath(folder)}</Text></Text>
-        <Text>{mark(false, false)} 4  Agent     <Text dimColor>{agents.length ? `found: ${agents.join(', ')}` : 'none found yet (install Codex or Claude Code)'}</Text></Text>
+      {notice ? <Box marginTop={1}><Text color={theme.warn}>{notice}</Text></Box> : null}
+      <Box marginTop={1}>
+        <Text bold>{past.length ? 'Go back to a team, or join or create another.' : 'Welcome. A few quick steps, about a minute.'}</Text>
+      </Box>
+      <Box flexDirection="column" marginY={1} borderStyle="round" borderColor={theme.border} paddingX={1} alignSelf="flex-start">
+        {row(true, false, 1, 'Sign in', 'this device')}
+        {row(teamDone, step !== 'working', 2, 'Team', name ? `as ${name}` : 'your name, then join or create')}
+        {row(false, false, 3, 'Project', `this folder: ${shortPath(folder)}`)}
+        {row(false, false, 4, 'Agent', agents.length ? `found: ${agents.join(', ')}` : 'none found yet (install Codex or Claude Code)')}
       </Box>
 
       {step === 'name' && (
@@ -132,8 +146,8 @@ export function Onboarding({
           onCancel={() => setStep('mode')}
         />
       )}
-      {step === 'working' && <Text color="yellow">◌ Setting things up…</Text>}
-      {error ? <Text color="red">{error}</Text> : null}
+      {step === 'working' && <Text color={theme.warn}>{GLYPHS.busy} Setting things up…</Text>}
+      {error ? <Text color={theme.danger}>{GLYPHS.error} {error}</Text> : null}
     </Box>
   );
 }

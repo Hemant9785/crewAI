@@ -6,6 +6,7 @@ import type { Attention, Engine } from '../engine.js';
 import { ago } from '../format.js';
 import { isOnline } from '../types.js';
 import { AttentionCard, type CardOption } from './Cards.js';
+import { Header, Pill } from './chrome.js';
 import { Composer } from './Composer.js';
 import { LeaveConfirm } from './LeaveConfirm.js';
 import { buildFeed } from './feed.js';
@@ -13,6 +14,7 @@ import { ConversationPanel, Panel, TasksPanel, TeamPanel } from './Panels.js';
 import { TaskView } from './TaskView.js';
 import { ThreadsView } from './ThreadsView.js';
 import { FILTERS, buildRows, counts, indexOfTask, taskRows, type TaskFilter } from './tasklist.js';
+import { GLYPHS, personColor, theme } from './theme.js';
 import { layoutMode, useTerminalSize } from './useTerminal.js';
 import { shortPath, useEngine } from './useEngine.js';
 
@@ -49,7 +51,8 @@ export function Chat({
   // ── conversation lines
   const convInner = (wide ? size.columns - LEFT_W - 1 : size.columns) - 4;
   const hour = Math.floor(s.now / 3_600_000);
-  const lines = useMemo(() => buildFeed(s.entries, convInner, s.now), [s.entries, convInner, hour]);
+  const meName = s.me?.name ?? '';
+  const lines = useMemo(() => buildFeed(s.entries, convInner, s.now, meName), [s.entries, convInner, hour, meName]);
   const prevLen = useRef(lines.length);
   useEffect(() => {
     // New lines must not move what the reader is looking at while scrolled up.
@@ -145,7 +148,7 @@ export function Chat({
   );
 
   if (view === 'leave') {
-    if (leaveBusy) return <Text color="yellow">◌ Leaving…</Text>;
+    if (leaveBusy) return <Text color={theme.warn}>{GLYPHS.busy} Leaving…</Text>;
     return (
       <LeaveConfirm
         team={s.team?.name ?? ''}
@@ -227,28 +230,23 @@ export function Chat({
 
   const online = s.members.filter((m) => isOnline(m, s.now));
   const hint = focus === 'tasks'
-    ? '↑↓ select · enter open · s start · d done · h help · x cancel · m view · v done list · tab back'
+    ? '↑↓ select · enter open · s start · d done · h help · x cancel · m view · v finished · tab back'
     : wide
       ? '/ commands   @ people   tab tasks   pgup/pgdn scroll   ctrl+c quit'
       : '/ commands   @ people   tab tasks   pgup/pgdn scroll';
 
   return (
     <Box flexDirection="column" height={size.rows - 1} width={size.columns}>
-      <Box justifyContent="space-between">
-        <Text wrap="truncate-end">
-          <Text bold color="cyan">◆ crewai</Text>
-          <Text dimColor>  {s.team?.name}{mode === 'narrow' ? '' : ` · ${shortPath(folder)}`}</Text>
-        </Text>
-        <Box flexShrink={0} marginLeft={2}>
-          {unread > 0 ? <Text color="cyan">✉ {unread} new · /threads   </Text> : null}
-          {s.agent ? (
-            <Text color="magenta">agent: {s.agent}</Text>
-          ) : (
-            <Text color="yellow">no agent · install Codex or Claude Code, then /agent</Text>
-          )}
-        </Box>
-      </Box>
-      {s.error ? <Text color="red" wrap="truncate-end">{s.error}</Text> : null}
+      <Header team={s.team?.name} place={mode === 'narrow' ? undefined : shortPath(folder)}>
+        {unread > 0 ? <Text color={theme.focus}>{GLYPHS.mail} {unread} new · /threads   </Text> : null}
+        {mode !== 'narrow' ? <Text color={theme.muted}><Text color={theme.success}>{GLYPHS.online}</Text> {online.length} online   </Text> : null}
+        {s.agent ? (
+          <Pill color={theme.success}>{GLYPHS.agent} {s.agent}</Pill>
+        ) : (
+          <Text color={theme.warn}>no agent · install Codex or Claude Code, then /agent</Text>
+        )}
+      </Header>
+      {s.error ? <Text color={theme.danger} wrap="truncate-end">{GLYPHS.error} {s.error}</Text> : null}
 
       {mode === 'medium' ? (
         <Text wrap="truncate-end">
@@ -259,28 +257,28 @@ export function Chat({
               return (
                 <Text key={m.uid}>
                   {i > 0 ? '  ' : ''}
-                  <Text color={on ? 'green' : 'gray'}>{on ? '●' : '○'}</Text>
-                  <Text dimColor={!on}> {m.uid === s.me?.uid ? 'you' : m.name}{on ? '' : ` ${ago(m.lastSeen, s.now).replace(' ago', '')}`}</Text>
+                  <Text color={on ? theme.success : theme.muted}>{on ? GLYPHS.online : GLYPHS.offline}</Text>
+                  <Text color={on ? personColor(m.name) : theme.muted}> {m.uid === s.me?.uid ? 'you' : m.name}{on ? '' : ` ${ago(m.lastSeen, s.now).replace(' ago', '')}`}</Text>
                 </Text>
               );
             })}
-          <Text dimColor>   tasks </Text>
-          <Text color="blue">▸ {c.doing}</Text>
-          <Text dimColor> · </Text>
-          <Text color="red">! {c.helping}</Text>
-          <Text dimColor> · ○ {c.todo} · </Text>
-          <Text color="green">✓ {c.done}</Text>
+          <Text color={theme.muted}>   tasks </Text>
+          <Text color={theme.info}>▸ {c.doing}</Text>
+          <Text color={theme.muted}> · </Text>
+          <Text color={theme.danger}>! {c.helping}</Text>
+          <Text color={theme.muted}> · ○ {c.todo} · </Text>
+          <Text color={theme.success}>✓ {c.done}</Text>
         </Text>
       ) : null}
       {mode === 'narrow' ? (
-        <Text dimColor wrap="truncate-end">
-          <Text color="green">●</Text> {online.length} online · {c.open} open tasks · /tasks
+        <Text color={theme.muted} wrap="truncate-end">
+          <Text color={theme.success}>{GLYPHS.online}</Text> {online.length} online · {c.open} open tasks · /tasks
         </Text>
       ) : null}
 
-      <Box flexGrow={1} flexBasis={0}>
+      <Box flexGrow={1} flexBasis={0} overflow="hidden">
         {wide ? (
-          <Box flexDirection="column" width={LEFT_W} flexShrink={0}>
+          <Box flexDirection="column" width={LEFT_W} flexShrink={0} overflow="hidden">
             <TeamPanel members={s.members} me={s.me} now={s.now} />
             <TasksPanel
               tasks={s.tasks}
@@ -292,7 +290,7 @@ export function Chat({
               innerWidth={LEFT_W - 4}
             />
             {cards.length > 0 ? (
-              <Panel title={`NEEDS YOU · ${cards.length}`} color="yellow" flexShrink={0}>
+              <Panel title={`Needs you · ${cards.length}`} color={theme.warn} flexShrink={0}>
                 {cardEls}
               </Panel>
             ) : null}
@@ -302,7 +300,7 @@ export function Chat({
       </Box>
 
       {!wide ? cardEls : null}
-      {s.busy ? <Text color="yellow" wrap="truncate-end">◌ {s.busy}</Text> : null}
+      {s.busy ? <Text color={theme.warn} wrap="truncate-end">{GLYPHS.busy} {s.busy}</Text> : null}
       <Composer
         members={s.members}
         meUid={s.me?.uid ?? ''}
@@ -314,6 +312,7 @@ export function Chat({
         restore={restore}
         active={focus === 'composer'}
         hint={hint}
+        mode={focus === 'tasks' ? 'TASKS' : 'CHAT'}
         placeholder="Ask your agent, or type / for commands"
       />
     </Box>

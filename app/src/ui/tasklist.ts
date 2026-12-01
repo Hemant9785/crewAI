@@ -63,7 +63,13 @@ export interface Windowed {
  */
 export function windowRows(rows: Row[], selIdx: number, cap: number): Windowed {
   const total = rows.length;
-  if (cap < 3 || total <= cap) return { rows: rows.slice(0, Math.max(0, cap)), above: 0, below: Math.max(0, total - cap) };
+  if (total <= cap) return { rows: rows.slice(), above: 0, below: 0 };
+  if (cap <= 0) return { rows: [], above: 0, below: 0 };
+  if (cap < 3) {
+    // Room for the selected row and at most one marker.
+    const at = Math.min(Math.max(0, selIdx), total - 1);
+    return { rows: [rows[at]!], above: 0, below: cap === 2 ? total - at - 1 : 0 };
+  }
   const sel = Math.max(0, selIdx);
   let start = Math.max(0, Math.min(sel - Math.floor((cap - 2) / 2), total - cap));
   for (let i = 0; i < 4; i++) {

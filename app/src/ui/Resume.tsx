@@ -2,7 +2,9 @@ import { Box, Text } from 'ink';
 import type { SessionSummary } from '../config.js';
 import type { Engine } from '../engine.js';
 import { clip, dayLabel } from '../format.js';
+import { Header, Pill } from './chrome.js';
 import { Select } from './Select.js';
+import { theme } from './theme.js';
 import { shortPath, useEngine } from './useEngine.js';
 
 export function Resume({
@@ -26,17 +28,20 @@ export function Resume({
 
   return (
     <Box flexDirection="column" marginTop={1}>
-      <Text>
-        <Text bold>crewai</Text>
-        <Text dimColor> · {s.team?.name} · {shortPath(folder)}</Text>
-      </Text>
-      {total > 0 ? (
-        <Text>
-          <Text color="yellow">{total} thing{total > 1 ? 's' : ''} need{total > 1 ? '' : 's'} you</Text>   {needs.join(' · ')}
-        </Text>
-      ) : null}
-      <Text> </Text>
-      <Text>Resume a chat</Text>
+      <Header team={s.team?.name} place={shortPath(folder)} />
+      <Box flexDirection="column" marginTop={1} paddingLeft={1}>
+        <Text bold>Welcome back{s.me ? `, ${s.me.name}` : ''}.</Text>
+        {total > 0 ? (
+          <Text wrap="wrap">
+            <Pill color={theme.warn}>{total} NEED{total > 1 ? '' : 'S'} YOU</Pill>
+            <Text color={theme.muted}>  {total} thing{total > 1 ? 's' : ''} need{total > 1 ? '' : 's'} you: </Text>{needs.join(' · ')}
+          </Text>
+        ) : (
+          <Text color={theme.muted}>Nothing is waiting for you.</Text>
+        )}
+      </Box>
+      <Box flexDirection="column" marginTop={1} paddingLeft={1}>
+      <Text bold color={theme.muted}>RECENT CHATS IN THIS FOLDER</Text>
       <Select
         options={[
           ...sessions.map((x) => ({ label: `${dayLabel(x.updatedAt).padEnd(12)} ${clip(x.title, 44)}`, hint: `${x.count} msgs` })),
@@ -46,6 +51,7 @@ export function Resume({
         hotkeys={{ n: onNew }}
         footer="↑↓ choose · enter resume · n new chat"
       />
+      </Box>
     </Box>
   );
 }

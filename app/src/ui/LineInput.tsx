@@ -1,6 +1,7 @@
 import { Box, Text, useInput } from 'ink';
 import { useState } from 'react';
 import { applyEdit } from './editing.js';
+import { GLYPHS, theme } from './theme.js';
 
 export interface LineInputProps {
   label: string;
@@ -43,10 +44,10 @@ export function LineInput({ label, placeholder, initial = '', validate, onSubmit
   const after = value.slice(cursor + 1);
   return (
     <Box flexDirection="column">
-      <Text>{label}</Text>
-      <Box borderStyle="round" borderColor="cyan" paddingX={1}>
-        <Text color="cyan">› </Text>
-        {value === '' && placeholder ? <Text dimColor>{placeholder}</Text> : (
+      <Text bold>{label}</Text>
+      <Box borderStyle="round" borderColor={theme.focus} paddingX={1}>
+        <Text color={theme.focus}>{GLYPHS.prompt} </Text>
+        {value === '' && placeholder ? <Text><Text inverse> </Text><Text color={theme.muted}>{placeholder}</Text></Text> : (
           <Text>
             {before}
             <Text inverse>{at}</Text>
@@ -54,7 +55,7 @@ export function LineInput({ label, placeholder, initial = '', validate, onSubmit
           </Text>
         )}
       </Box>
-      {error ? <Text color="red">{error}</Text> : null}
+      {error ? <Text color={theme.danger}>{GLYPHS.error} {error}</Text> : null}
     </Box>
   );
 }

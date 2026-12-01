@@ -85,7 +85,7 @@ describe('window of a long list', () => {
   const rows: Row[] = buildRows(many, 'none', 'all', false);
 
   it('always keeps the selected row inside the window and respects the line budget', () => {
-    for (const cap of [3, 5, 8, 12, 30]) {
+    for (const cap of [1, 2, 3, 5, 8, 12, 30]) {
       for (let i = 0; i < rows.length; i++) {
         const w = windowRows(rows, i, cap);
         const lines = w.rows.length + (w.above > 0 ? 1 : 0) + (w.below > 0 ? 1 : 0);
@@ -117,11 +117,20 @@ describe('conversation lines', () => {
   });
   const text = (lines: ReturnType<typeof buildFeed>) => lines.map((l) => l.map((s) => s.t).join(''));
 
-  it('adds a day marker, a time column and a body under each speaker', () => {
+  it('adds a day rule, a badge with the speaker and time, and the body under the name', () => {
     const lines = text(buildFeed([e('broadcast', 'Release freeze Friday.', 'Shwetank')], 60, now));
-    expect(lines[0]).toBe('── Today ──');
-    expect(lines.some((l) => /^\d\d:\d\d {2}Shwetank broadcast$/.test(l))).toBe(true);
-    expect(lines.some((l) => l === '       Release freeze Friday.')).toBe(true);
+    expect(lines[0]).toMatch(/^─+ Today ─+$/);
+    expect(lines.every((l) => l.length <= 60)).toBe(true);
+    expect(lines.some((l) => /^ SH {3}Shwetank broadcast +\d\d:\d\d$/.test(l) && l.length === 60)).toBe(true);
+    expect(lines.some((l) => l === '      Release freeze Friday.')).toBe(true);
+  });
+  it('groups consecutive messages from the same speaker under one header', () => {
+    const lines = text(buildFeed([e('you', 'first'), e('you', 'second'), e('broadcast', 'hello', 'Ravi')], 60, now, 'Hemant'));
+    expect(lines.filter((l) => l.includes(' you '))).toHaveLength(1);
+    expect(lines.filter((l) => /^ HE /.test(l))).toHaveLength(1);
+    const first = lines.indexOf('      first');
+    expect(lines[first + 1]).toBe('      second');
+    expect(lines.some((l) => l.startsWith(' RA   Ravi broadcast'))).toBe(true);
   });
   it('wraps long answers inside the width and keeps the provenance line', () => {
     const lines = text(buildFeed([e('agent', 'alpha beta gamma delta epsilon zeta eta theta iota', "Ravi's claude", now, "answered on Ravi's laptop")], 30, now));
@@ -131,7 +140,7 @@ describe('conversation lines', () => {
   it('separates days and keeps tasks and system notes compact', () => {
     const yesterday = now - 86_400_000;
     const lines = text(buildFeed([e('task', 'Shwetank assigned you T-1', '', yesterday), e('system', 'Ravi joined the team.'), e('system', 'Another note')], 60, now));
-    expect(lines.filter((l) => l.startsWith('──'))).toEqual(['── Yesterday ──', '── Today ──']);
+    expect(lines.filter((l) => l.startsWith('──')).map((l) => l.replace(/─/g, '').trim())).toEqual(['Yesterday', 'Today']);
     expect(lines.some((l) => l.includes('▸ Shwetank assigned you T-1'))).toBe(true);
     const iJoined = lines.findIndex((l) => l.includes('Ravi joined'));
     expect(lines[iJoined + 1]).toContain('Another note');
