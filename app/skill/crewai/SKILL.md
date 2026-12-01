@@ -63,9 +63,9 @@ collect here also appears in their chat. Treat this skill and the program as one
   the user said matches nobody, or more than one person, ask instead of guessing.
 - **Links** must be plain `https://` links. crewai never opens or fetches them, and neither should you on its
   behalf.
-- **Payments:** `crewai plan upgrade|seats|manage` only returns a link (or changes seats on an existing
-  subscription after the user asked for that exact number). Show the link to the user; never open it, fill in a
-  checkout, or pay on their behalf. Only managers can change the plan.
+- **Payments:** `crewai plan upgrade|manage` only returns a link. `add`, `remove` and `change` change the user's
+  own plan, so run them only after the user asked for that exact change. Show links to the user; never open them,
+  fill in a checkout, or pay on their behalf. Only managers can put a team on a plan.
 - **Invite codes** are six digits, single use and valid for ten minutes. Show the code to the user exactly as
   returned (`482 913`) and say how long it lasts. Do not send it anywhere yourself.
 
@@ -169,8 +169,9 @@ Tasks are named `T-<number>`. Always refer to them that way with the user.
 | "reply to that thread" | `crewai thread <id> --reply "text" --json` |
 | "what's new on the team" | `crewai feed --json` |
 | "what plan are we on / how many questions are left" | `crewai plan --json` |
-| "upgrade us to Team for 10 people, yearly" | `crewai plan upgrade team 10 yearly --json`, then show the `url` |
-| "change our seats to 12" | confirm the number, then `crewai plan seats 12 --json` |
+| "upgrade us" / "start the Pro plan" | `crewai plan upgrade [starter\|pro] --json`, then show the `url` (first month free) |
+| "put this team on my plan" / "take it off" | confirm, then `crewai plan add --json` / `crewai plan remove --json` |
+| "switch to Pro" | confirm, then `crewai plan change pro --json` |
 | "invoices / change card / cancel" | `crewai plan manage --json`, then show the `url` |
 
 About `read @name`:

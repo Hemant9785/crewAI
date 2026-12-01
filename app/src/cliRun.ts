@@ -57,7 +57,8 @@ const USAGE = `crewai commands (add --json for machine-readable output):
   crewai threads    crewai thread <id> [--reply <text>] [--verdict approved|changes|comment]
   crewai feed                           what changed since you last ran it
   crewai plan                           the team's plan, members and questions this month
-  crewai plan upgrade [team|business] [seats] [yearly]   a link to pay (managers)   crewai plan seats <n> | manage
+  crewai plan upgrade [starter|pro]     a link to start a plan, first month free (managers)
+  crewai plan add | remove | change <starter|pro> | manage   put this team on your plan, take it off, switch, billing
 Options: --team <name> acts on another of your teams. --via <name> labels who ran it.`;
 
 const ok = (message: string, data: Record<string, unknown> = {}): CliResult => ({
@@ -635,6 +636,13 @@ class Cli {
         renewsOrEnds: b?.currentPeriodEnd || null, cancelAtPeriodEnd: b?.cancelAtPeriodEnd ?? false, provider: b?.provider || null,
       },
       members: r.info.members, questionsThisMonth: r.info.questions, questionLimit: questionLimit(b),
+      myPlan: r.info.account
+        ? {
+          name: r.info.account.plan, status: r.info.account.status, teams: r.info.account.teams.length, teamsLimit: r.info.account.teamsLimit,
+          membersPerTeam: r.info.account.membersPerTeam, freeMonthEnds: r.info.account.trialEnd || null,
+          renewsOrEnds: r.info.account.currentPeriodEnd || null, cancelAtPeriodEnd: r.info.account.cancelAtPeriodEnd,
+        }
+        : null,
       ...(r.url ? { url: r.url, note: 'Show this link to the person. Do not open it or pay on their behalf.' } : {}),
     });
   }

@@ -46,6 +46,7 @@ import {
   INVITE_TTL_MS,
   LIMITS,
   type AnswerDetails,
+  type Account,
   type Billing,
   type BillingAction,
   type PlanInfo,
@@ -136,7 +137,7 @@ const toRequest = (d: QueryDocumentSnapshot | DocumentSnapshot, now: number): Re
 
 const lower = (n: string) => n.toLowerCase();
 
-const PLANS = ['free', 'team', 'business', 'enterprise'];
+const PLANS = ['free', 'starter', 'pro', 'enterprise', 'team', 'business'];
 const STATUSES = ['active', 'trialing', 'past_due', 'paused', 'canceled'];
 const toBilling = (d: DocumentSnapshot): Billing | null => {
   if (!d.exists()) return null;
@@ -149,9 +150,26 @@ const toBilling = (d: DocumentSnapshot): Billing | null => {
     currentPeriodEnd: toMs(x.currentPeriodEnd, 0),
     cancelAtPeriodEnd: x.cancelAtPeriodEnd === true,
     provider: ['paddle', 'razorpay', 'invoice'].includes(x.provider) ? x.provider : '',
+    ownerUid: typeof x.ownerUid === 'string' ? x.ownerUid : '',
   };
 };
-const BILLING_PATH: Record<BillingAction['kind'], string> = { upgrade: 'checkout', manage: 'portal', seats: 'seats' };
+const toAccount = (d: DocumentSnapshot): Account | null => {
+  if (!d.exists()) return null;
+  const x = d.data() as DocumentData;
+  if (!['starter', 'pro', 'enterprise'].includes(x.plan)) return null;
+  return {
+    plan: x.plan,
+    status: STATUSES.includes(x.status) ? x.status : 'canceled',
+    teamsLimit: typeof x.teamsLimit === 'number' ? x.teamsLimit : 0,
+    membersPerTeam: typeof x.membersPerTeam === 'number' ? x.membersPerTeam : 0,
+    teams: Array.isArray(x.teams) ? x.teams.filter((t: unknown) => typeof t === 'string').slice(0, 100) : [],
+    currentPeriodEnd: toMs(x.currentPeriodEnd, 0),
+    cancelAtPeriodEnd: x.cancelAtPeriodEnd === true,
+    trialEnd: toMs(x.trialEnd, 0),
+    provider: x.provider === 'paddle' || x.provider === 'invoice' ? x.provider : '',
+  };
+};
+const BILLING_PATH: Record<BillingAction['kind'], string> = { upgrade: 'checkout', add: 'add', remove: 'remove', change: 'change', manage: 'portal' };
 
 const toTeam = (d: DocumentSnapshot, now: number): Team => {
   const x = d.data(SNAP) as DocumentData;
@@ -752,14 +770,16 @@ export class FirebaseBackend implements Backend {
 
   async getPlan(teamId: string): Promise<PlanInfo> {
     return guard(async () => {
-      const [billing, team, usage] = await Promise.all([
+      const [billing, team, usage, account] = await Promise.all([
         getDoc(this.billingRef(teamId)),
         getDoc(this.teamRef(teamId)),
         getDoc(doc(this.db, 'teams', teamId, 'usage', usageMonth(this.serverNow()))),
+        getDoc(doc(this.db, 'accounts', this.uid)).catch(() => null),
       ]);
       const count = (team.data() as DocumentData | undefined)?.memberCount;
       return {
         billing: toBilling(billing),
+        account: account ? toAccount(account) : null,
         members: typeof count === 'number' ? count : 0,
         questions: usage.exists() ? Number((usage.data() as DocumentData).questions ?? 0) : 0,
       };
@@ -770,9 +790,7 @@ export class FirebaseBackend implements Backend {
     if (!this.billingUrl) throw new BackendError('unavailable', 'Paid plans are not available in this build of crewai yet.');
     const token = await this.auth?.currentUser?.getIdToken().catch(() => null);
     if (!token) throw new BackendError('permission-denied', 'Your sign-in expired. Restart crewai and try again.');
-    const body = action.kind === 'upgrade'
-      ? { teamId, plan: action.plan, seats: action.seats, interval: action.interval }
-      : action.kind === 'seats' ? { teamId, seats: action.seats } : { teamId };
+    const body = action.kind === 'upgrade' || action.kind === 'change' ? { teamId, plan: action.plan } : { teamId };
     let res: Response;
     try {
       res = await this.fetchImpl(`${this.billingUrl}/api/billing/${BILLING_PATH[action.kind]}`, {

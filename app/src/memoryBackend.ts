@@ -7,11 +7,13 @@ import {
   validName,
   LIMITS,
   type AnswerDetails,
+  type Account,
   type Billing,
   type BillingAction,
   type Broadcast,
   type PlanInfo,
   isPaid,
+  PLAN_LIMITS,
   memberLimit,
   questionLimit,
   usageMonth,
@@ -58,6 +60,8 @@ export class MemoryStore {
   threadMessages = new Map<string, ThreadMessage[]>();
   /** Plans, as the billing service would write them after the payment provider confirms. */
   billing = new Map<string, Billing>();
+  /** People's own plans, by uid (the billing service writes them). */
+  accounts = new Map<string, Account>();
   /** Questions per team and month: `${teamId}/${usageMonth}`. */
   usage = new Map<string, number>();
   /** What managers asked the billing service for, newest last. */
@@ -76,10 +80,16 @@ export class MemoryStore {
     else this.billing.delete(teamId);
     this.changed();
   }
+  /** The billing service's write of a person's plan (null: none). */
+  setAccount(uid: string, a: Account | null): void {
+    if (a) this.accounts.set(uid, structuredClone(a));
+    else this.accounts.delete(uid);
+    this.changed();
+  }
   /** The plan the limits use. */
   planOf(teamId: string): Billing | null {
     if (this.opts.unlimited) {
-      return { plan: 'enterprise', status: 'active', seats: 1_000_000, interval: '', currentPeriodEnd: 0, cancelAtPeriodEnd: false, provider: 'invoice' };
+      return { plan: 'enterprise', status: 'active', seats: 1_000_000, interval: '', currentPeriodEnd: 0, cancelAtPeriodEnd: false, provider: 'invoice', ownerUid: '' };
     }
     return this.billing.get(teamId) ?? null;
   }
@@ -564,37 +574,55 @@ class MemoryBackend implements Backend {
   async getPlan(teamId: string): Promise<PlanInfo> {
     this.requireMember(teamId);
     const b = this.s.billing.get(teamId) ?? null;
+    const a = this.s.accounts.get(this.uid) ?? null;
     return {
       billing: b ? { ...b } : null,
+      account: a ? structuredClone(a) : null,
       members: this.s.members.get(teamId)?.size ?? 0,
       questions: this.s.usage.get(`${teamId}/${usageMonth(this.s.now())}`) ?? 0,
     };
   }
 
-  /** Behaves like the billing service: managers only, links never opened, plans change only via setBilling. */
+  /**
+   * Behaves like the billing service for the checks the app relies on: managers only (except for your own plan),
+   * links never opened, and plans change only through setBilling/setAccount (as after the provider confirms).
+   */
   async billing(teamId: string, action: BillingAction): Promise<{ url?: string; message: string }> {
     const me = this.requireMember(teamId);
-    if (me.role !== 'manager') throw new BackendError('permission-denied', 'Only a manager can change the plan.');
+    const own = action.kind === 'remove' || action.kind === 'manage' || action.kind === 'change';
+    if (me.role !== 'manager' && !own) throw new BackendError('permission-denied', 'Only a manager can put a team on a plan.');
     const b = this.s.billing.get(teamId) ?? null;
+    const a = this.s.accounts.get(this.uid) ?? null;
     const members = this.s.members.get(teamId)?.size ?? 0;
-    const seatsOk = (n: number) => {
-      if (!Number.isInteger(n) || n < 1 || n > 1000) throw new BackendError('invalid', 'Seats are a whole number from 1 to 1000.');
-      if (n < members) throw new BackendError('invalid', `The team has ${members} members, so it needs at least ${members} seats.`);
-    };
     this.s.billingCalls.push({ teamId, uid: this.uid, action: structuredClone(action) });
-    if (action.kind === 'upgrade') {
-      seatsOk(action.seats);
-      if (b && isPaid(b)) throw new BackendError('conflict', `This team already has the ${b.plan} plan. Change seats with /plan seats, or billing details with /plan manage.`);
-      return { url: `https://pay.example.test/checkout?team=${encodeURIComponent(teamId)}&plan=${action.plan}&seats=${action.seats}&interval=${action.interval}`, message: 'Checkout link ready.' };
+    const fits = (limit: number) => {
+      if (members > limit) throw new BackendError('conflict', `This team has ${members} members; plans cover up to ${limit} per team.`);
+    };
+    switch (action.kind) {
+      case 'upgrade':
+        fits(PLAN_LIMITS[action.plan].members);
+        if (a && isPaid(a)) throw new BackendError('conflict', 'You already have a plan. Put this team on it with /plan add, or switch plans with /plan change.');
+        if (b && isPaid(b)) throw new BackendError('conflict', 'This team is already on a paid plan.');
+        return { url: `https://pay.example.test/checkout?team=${encodeURIComponent(teamId)}&plan=${action.plan}`, message: 'Checkout link ready. The first month is free.' };
+      case 'add':
+        if (!a || !isPaid(a)) throw new BackendError('not-found', 'You have no paid plan. Start one with /plan upgrade.');
+        fits(a.membersPerTeam);
+        if (a.teams.includes(teamId)) return { message: 'This team is already on your plan.' };
+        if (a.teams.length >= a.teamsLimit) throw new BackendError('conflict', 'Your plan has no team left. Remove one with /plan remove in that team.');
+        if (b && isPaid(b) && b.ownerUid !== this.uid) throw new BackendError('conflict', "This team is already on someone else's plan.");
+        return { message: 'This team is now on your plan.' };
+      case 'remove':
+        if (!a || !a.teams.includes(teamId)) throw new BackendError('not-found', 'This team is not on your plan.');
+        return { message: 'This team is off your plan and back on Free.' };
+      case 'change':
+        if (!a || !isPaid(a) || a.provider !== 'paddle') throw new BackendError('not-found', 'You have no card or UPI plan to change.');
+        if (a.plan === action.plan) return { message: `You already have the ${action.plan} plan.` };
+        if (a.teams.length > PLAN_LIMITS[action.plan].teams) throw new BackendError('conflict', 'Remove teams with /plan remove first.');
+        return { message: `Switching to ${action.plan}.` };
+      case 'manage':
+        if (!a || a.provider !== 'paddle') throw new BackendError('not-found', 'You have no card or UPI plan to manage.');
+        return { url: 'https://pay.example.test/portal', message: 'Billing portal link ready.' };
     }
-    if (action.kind === 'manage') {
-      if (!b || b.provider !== 'paddle') throw new BackendError('not-found', 'This team has no card or UPI subscription to manage.');
-      return { url: 'https://pay.example.test/portal', message: 'Billing portal link ready.' };
-    }
-    seatsOk(action.seats);
-    if (!b || !isPaid(b) || b.provider !== 'paddle') throw new BackendError('not-found', 'This team has no paid subscription. Start one with /plan upgrade.');
-    if (b.seats === action.seats) return { message: `The team already has ${action.seats} seats.` };
-    return { message: `Seats change to ${action.seats}. The difference is charged or credited now, prorated.` };
   }
 
   async close(): Promise<void> {}

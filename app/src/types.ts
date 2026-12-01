@@ -194,8 +194,18 @@ export const THREAD_LIMITS = { participants: 20, title: 200, url: 500, preview: 
 
 // ───────────────────────── plans and limits
 
-export type PlanName = 'free' | 'team' | 'business' | 'enterprise';
+export type PlanName = 'free' | 'starter' | 'pro' | 'enterprise' | 'team' | 'business';
+export type PaidPlan = 'starter' | 'pro';
 export type BillingStatus = 'active' | 'trialing' | 'past_due' | 'paused' | 'canceled';
+
+/**
+ * Plans a manager buys for themself, monthly, with the first month free. Each covers up to `teams` of the teams they
+ * manage, with up to `members` members each. The same numbers are in billing/src/config.js and on the website.
+ */
+export const PLAN_LIMITS: Record<PaidPlan, { teams: number; members: number }> = {
+  starter: { teams: 1, members: 10 },
+  pro: { teams: 5, members: 10 },
+};
 
 /**
  * A team's plan, at `billing/{teamId}`. Only the billing service (after the payment provider confirms) writes it;
@@ -204,33 +214,54 @@ export type BillingStatus = 'active' | 'trialing' | 'past_due' | 'paused' | 'can
 export interface Billing {
   plan: PlanName;
   status: BillingStatus;
-  /** Members the team has paid for. */
+  /** Members the team may have while the plan is paid. */
   seats: number;
   interval: 'month' | 'year' | '';
   /** When the current paid period ends (milliseconds), 0 when unknown. */
   currentPeriodEnd: number;
   cancelAtPeriodEnd: boolean;
   provider: 'paddle' | 'razorpay' | 'invoice' | '';
+  /** Whose plan covers the team ('' for a plan set for this team alone, such as Enterprise by invoice). */
+  ownerUid: string;
+}
+
+/** The signed-in person's own plan, at `accounts/{uid}`; only they can read it. */
+export interface Account {
+  plan: 'starter' | 'pro' | 'enterprise';
+  status: BillingStatus;
+  teamsLimit: number;
+  membersPerTeam: number;
+  /** Teams the plan covers. */
+  teams: string[];
+  currentPeriodEnd: number;
+  cancelAtPeriodEnd: boolean;
+  /** When the free first month ends (milliseconds), 0 when not in it. */
+  trialEnd: number;
+  provider: 'paddle' | 'invoice' | '';
 }
 
 /** What `/plan` shows. */
 export interface PlanInfo {
   billing: Billing | null;
+  /** The plan of the person asking, whichever team it covers. */
+  account: Account | null;
   members: number;
   /** Questions asked to teammates this calendar month (UTC), follow-ups included. */
   questions: number;
 }
 
 export type BillingAction =
-  | { kind: 'upgrade'; plan: 'team' | 'business'; seats: number; interval: 'month' | 'year' }
-  | { kind: 'manage' }
-  | { kind: 'seats'; seats: number };
+  | { kind: 'upgrade'; plan: PaidPlan }
+  | { kind: 'add' }
+  | { kind: 'remove' }
+  | { kind: 'change'; plan: PaidPlan }
+  | { kind: 'manage' };
 
 /** The Free plan. The same numbers are in firestore.rules. */
 export const FREE_PLAN = { members: 3, questionsPerMonth: 50 } as const;
 
 /** Paid and in good standing. A failed renewal (past_due) keeps working while the provider retries. */
-export function isPaid(b: Billing | null | undefined): boolean {
+export function isPaid(b: { plan: string; status: BillingStatus } | null | undefined): boolean {
   return !!b && b.plan !== 'free' && (b.status === 'active' || b.status === 'trialing' || b.status === 'past_due');
 }
 export function memberLimit(b: Billing | null | undefined): number {

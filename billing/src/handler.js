@@ -21,7 +21,7 @@ const json = (data, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
 
 /**
- * @param {'checkout' | 'portal' | 'seats' | 'webhook'} action
+ * @param {'checkout' | 'portal' | 'add' | 'remove' | 'change' | 'webhook'} action
  * @param {() => ReturnType<typeof createService>} [make]  for tests
  */
 export function handle(action, make = get) {

@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { collection, deleteDoc, deleteField, doc, getDoc, getDocsFromServer, increment, query, serverTimestamp, setDoc, updateDoc, where, writeBatch, type Firestore } from 'firebase/firestore';
 import { initializeTestEnvironment, type RulesTestEnvironment } from '@firebase/rules-unit-testing';
 import { afterAll, describe, expect, it } from 'vitest';
-import { usageMonth, type Billing } from './types.js';
+import { usageMonth, type Account, type Billing } from './types.js';
 import type { Backend, BackendError } from './backend.js';
 import { FirebaseBackend } from './firebaseBackend.js';
 import { runContract } from './testing/contract.js';
@@ -29,6 +29,7 @@ const adminHooks = {
   setBilling: (teamId: string, b: Billing | null) => asAdmin((db) => (b ? db.doc(`billing/${teamId}`).set(b) : db.doc(`billing/${teamId}`).delete())),
   setUsage: (teamId: string, questions: number) =>
     asAdmin((db) => db.doc(`teams/${teamId}/usage/${usageMonth(Date.now())}`).set({ questions, lastRequest: 'seed' })),
+  setAccount: (uid: string, a: Account | null) => asAdmin((db) => (a ? db.doc(`accounts/${uid}`).set(a) : db.doc(`accounts/${uid}`).delete())),
 };
 
 const emulatorHarness = () => ({
@@ -194,7 +195,7 @@ describe('firestore rules: plans, seats and question counts', () => {
   const connect = () => emulatorHarness().user();
   const db = (b: Backend) => (b as unknown as { db: Firestore }).db;
   const denied = (p: Promise<unknown>) => p.then(() => 'ok', (e: { code?: string }) => (String(e.code).includes('permission-denied') ? 'denied' : String(e.code)));
-  const paid: Billing = { plan: 'team', status: 'active', seats: 50, interval: 'month', currentPeriodEnd: 0, cancelAtPeriodEnd: false, provider: 'paddle' };
+  const paid: Billing = { plan: 'pro', status: 'active', seats: 50, interval: 'month', currentPeriodEnd: 0, cancelAtPeriodEnd: false, provider: 'paddle', ownerUid: 'someone' };
 
   it('lets members read the plan and nobody write it', async () => {
     const boss = await connect();
@@ -207,6 +208,17 @@ describe('firestore rules: plans, seats and question counts', () => {
     expect(await denied(updateDoc(ref(boss), { seats: 500 }))).toBe('denied');
     expect(await denied(getDoc(ref(outsider)))).toBe('denied');
     expect(await denied(setDoc(doc(db(boss), 'billingEvents', 'evt_1'), { type: 'x' }))).toBe('denied');
+  });
+
+  it('lets people read only their own plan and nobody write one', async () => {
+    const boss = await connect();
+    const ann = await connect();
+    const acc = { plan: 'pro', status: 'active', teamsLimit: 5, membersPerTeam: 10, teams: [], currentPeriodEnd: 0, cancelAtPeriodEnd: false, trialEnd: 0, provider: 'paddle' };
+    expect(await denied(setDoc(doc(db(boss), 'accounts', boss.uid), acc))).toBe('denied');
+    await adminHooks.setAccount(boss.uid, acc as Account);
+    expect(await denied(getDoc(doc(db(boss), 'accounts', boss.uid)))).toBe('ok');
+    expect(await denied(updateDoc(doc(db(boss), 'accounts', boss.uid), { teamsLimit: 99 }))).toBe('denied');
+    expect(await denied(getDoc(doc(db(ann), 'accounts', boss.uid)))).toBe('denied');
   });
 
   it('moves the member count only with a real join or removal', async () => {
@@ -288,14 +300,20 @@ describe('billing service calls', () => {
     }) as unknown as typeof fetch;
     const boss = await signIn(fake, 'https://billing.example.test');
     const team = await boss.createTeam('Acme', 'Boss');
-    expect(await boss.billing(team.id, { kind: 'upgrade', plan: 'team', seats: 5, interval: 'year' })).toEqual({ url: 'https://pay.example.test/?_ptxn=txn_1', message: 'Link ready.' });
-    expect(seen[0]).toMatchObject({ url: 'https://billing.example.test/api/billing/checkout', body: { teamId: team.id, plan: 'team', seats: 5, interval: 'year' } });
+    expect(await boss.billing(team.id, { kind: 'upgrade', plan: 'pro' })).toEqual({ url: 'https://pay.example.test/?_ptxn=txn_1', message: 'Link ready.' });
+    expect(seen[0]).toMatchObject({ url: 'https://billing.example.test/api/billing/checkout', body: { teamId: team.id, plan: 'pro' } });
     expect(seen[0]!.auth).toMatch(/^Bearer \S{20,}/);
     reply = { status: 200, body: { url: 'javascript:alert(1)', message: 'x' } };
     expect((await boss.billing(team.id, { kind: 'manage' })).url).toBeUndefined();
     expect(seen[1]!.url).toBe('https://billing.example.test/api/billing/portal');
-    reply = { status: 403, body: { error: 'not-manager', message: 'Only a manager can change the plan.' } };
-    expect(await code(boss.billing(team.id, { kind: 'seats', seats: 3 }))).toBe('permission-denied');
+    reply = { status: 403, body: { error: 'not-manager', message: 'Only a manager can put a team on a plan.' } };
+    expect(await code(boss.billing(team.id, { kind: 'add' }))).toBe('permission-denied');
+    expect(seen[2]).toMatchObject({ url: 'https://billing.example.test/api/billing/add', body: { teamId: team.id } });
+    reply = { status: 200, body: { message: 'Switching.' } };
+    expect(await boss.billing(team.id, { kind: 'change', plan: 'starter' })).toEqual({ url: undefined, message: 'Switching.' });
+    expect(seen[3]).toMatchObject({ url: 'https://billing.example.test/api/billing/change', body: { teamId: team.id, plan: 'starter' } });
+    reply = { status: 404, body: { message: 'This team is not on your plan.' } };
+    expect(await code(boss.billing(team.id, { kind: 'remove' }))).toBe('not-found');
     reply = { status: 409, body: {} };
     expect(await code(boss.billing(team.id, { kind: 'manage' }))).toBe('conflict');
     const offline = await signIn((async () => { throw new TypeError('fetch failed'); }) as unknown as typeof fetch, 'https://billing.example.test');

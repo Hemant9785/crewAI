@@ -20,3 +20,7 @@ website/
 *.tmp
 *.temp
 *.pdb
+
+# Firebase service-account keys: never commit, anywhere in the repository
+**/service-account*.json
+**/*-firebase-adminsdk-*.json

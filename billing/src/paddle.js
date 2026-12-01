@@ -44,7 +44,7 @@ export function signForTest(raw, secret, nowMs) {
  * @property {(i: { priceId: string, quantity: number, customData: Record<string, string> }) => Promise<string>} createCheckout
  *   A draft transaction; returns its checkout link (on the default payment link page of the website).
  * @property {(customerId: string, subscriptionIds: string[]) => Promise<string>} portalLink
- * @property {(subscriptionId: string, priceId: string, quantity: number) => Promise<void>} changeQuantity
+ * @property {(subscriptionId: string, priceId: string, billing: 'prorated_immediately' | 'do_not_bill') => Promise<void>} changePlan
  */
 
 /** @param {import('./config.js').Config} cfg @param {typeof fetch} fetchImpl @returns {Paddle} */
@@ -80,10 +80,10 @@ export function paddleClient(cfg, fetchImpl = fetch) {
       if (typeof url !== 'string' || !url.startsWith('https://')) throw new ProviderError(502, 'no_portal_url');
       return url;
     },
-    async changeQuantity(subscriptionId, priceId, quantity) {
+    async changePlan(subscriptionId, priceId, billing) {
       await call('PATCH', `/subscriptions/${encodeURIComponent(subscriptionId)}`, {
-        items: [{ price_id: priceId, quantity }],
-        proration_billing_mode: 'prorated_immediately',
+        items: [{ price_id: priceId, quantity: 1 }],
+        proration_billing_mode: billing,
       });
     },
   };

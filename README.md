@@ -66,7 +66,7 @@ The installer finds the newest release, downloads the right file for your system
 checksum (and installs nothing if it does not match), puts `crewai` on your PATH and prints the version.
 It needs no admin rights: it installs to `%LOCALAPPDATA%\Programs\crewai` on Windows and
 `~/.local/bin` on Linux. Open a new terminal afterwards. To pin a version, set
-`CREWAI_VERSION=crewai-v0.6.0` first; to choose the folder, set `CREWAI_INSTALL_DIR`.
+`CREWAI_VERSION=crewai-v0.7.0` first; to choose the folder, set `CREWAI_INSTALL_DIR`.
 
 <details>
 <summary><b>Manual install</b></summary>
@@ -201,7 +201,7 @@ Release binaries embed the team service settings from the repository variables
 `CREWAI_FIREBASE_APP_ID`.
 
 Releasing: deploy any rules or index changes first (`npx firebase deploy --only firestore`), then push
-a tag such as `crewai-v0.6.0`. The [workflow](.github/workflows/crewai-release.yml) builds three
+a tag such as `crewai-v0.7.0`. The [workflow](.github/workflows/crewai-release.yml) builds three
 binaries (Windows x64, Linux x64 and Linux ARM64) and publishes them with `SHA256SUMS`. Working rules for contributors and agents are in
 [AGENTS.md](AGENTS.md).
 

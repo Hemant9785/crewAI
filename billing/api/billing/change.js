@@ -1,4 +1,4 @@
 // @ts-check
 import { handle } from '../../src/handler.js';
 
-export const POST = handle('seats');
+export const POST = handle('change');

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { BackendError, type Backend, type Unsubscribe } from '../backend.js';
-import type { Billing, Broadcast, ReadRequest, Task } from '../types.js';
+import type { Account, Billing, Broadcast, ReadRequest, Task } from '../types.js';
 
 export interface Harness {
   /** A new, signed-in user on the shared service. */
@@ -12,11 +12,13 @@ export interface Harness {
   setBilling?(teamId: string, b: Billing | null): Promise<void>;
   /** Sets this month's question count, as if that many had been asked. */
   setUsage?(teamId: string, questions: number): Promise<void>;
+  /** The billing service's write of a person's own plan (Admin SDK on the emulator). */
+  setAccount?(uid: string, a: Account | null): Promise<void>;
 }
 
 /** A paid plan with room for everyone, for tests about other things. */
 export const ROOMY: Billing = {
-  plan: 'enterprise', status: 'active', seats: 1000, interval: 'year', currentPeriodEnd: 0, cancelAtPeriodEnd: false, provider: 'invoice',
+  plan: 'enterprise', status: 'active', seats: 1000, interval: 'year', currentPeriodEnd: 0, cancelAtPeriodEnd: false, provider: 'invoice', ownerUid: '',
 };
 
 const code = (p: Promise<unknown>) => p.then(() => 'ok', (e: unknown) => (e instanceof BackendError ? e.code : 'other'));
@@ -399,7 +401,7 @@ export function runContract(label: string, make: () => Promise<Harness> | Harnes
     it('keeps a Free team to 3 members, counts leaving and removal, and grows with paid seats', async (ctx) => {
       const { h, boss, team, join } = await free();
       if (!h.setBilling) return ctx.skip();
-      expect(await boss.getPlan(team.id)).toEqual({ billing: null, members: 1, questions: 0 });
+      expect(await boss.getPlan(team.id)).toEqual({ billing: null, account: null, members: 1, questions: 0 });
       const ann = await join('Ann');
       // A code made while there was room still cannot take a seat that is gone.
       const early = await boss.createInvite(team.id);
@@ -414,7 +416,7 @@ export function runContract(label: string, make: () => Promise<Harness> | Harnes
       await boss.removeMember(team.id, dan.uid);
       expect((await boss.getPlan(team.id)).members).toBe(2);
 
-      const paid: Billing = { plan: 'team', status: 'active', seats: 4, interval: 'month', currentPeriodEnd: 2_000_000_000_000, cancelAtPeriodEnd: false, provider: 'paddle' };
+      const paid: Billing = { plan: 'pro', status: 'active', seats: 4, interval: 'month', currentPeriodEnd: 2_000_000_000_000, cancelAtPeriodEnd: false, provider: 'paddle', ownerUid: boss.uid };
       await h.setBilling!(team.id, paid);
       await join('Eve');
       await join('Fay');
@@ -438,7 +440,7 @@ export function runContract(label: string, make: () => Promise<Harness> | Harnes
       await boss.createRequest(team.id, { targetUid: ann.uid, targetName: 'Ann', question: 'two', parentId: first1.id });
       expect((await ann.getPlan(team.id)).questions).toBe(50);
       expect(await code(boss.createRequest(team.id, { targetUid: ann.uid, targetName: 'Ann', question: 'three' }))).toBe('limit');
-      await h.setBilling!(team.id, { plan: 'team', status: 'past_due', seats: 5, interval: 'month', currentPeriodEnd: 0, cancelAtPeriodEnd: false, provider: 'paddle' });
+      await h.setBilling!(team.id, { plan: 'starter', status: 'past_due', seats: 5, interval: 'month', currentPeriodEnd: 0, cancelAtPeriodEnd: false, provider: 'paddle', ownerUid: boss.uid });
       await boss.createRequest(team.id, { targetUid: ann.uid, targetName: 'Ann', question: 'three' });
       expect((await boss.getPlan(team.id)).questions).toBe(51);
       await h.done?.();
@@ -448,6 +450,20 @@ export function runContract(label: string, make: () => Promise<Harness> | Harnes
       const { h, team } = await free();
       const outsider = await h.user();
       expect(await code(outsider.getPlan(team.id))).toBe('permission-denied');
+      await h.done?.();
+    });
+
+    it("shows each person their own plan and nobody else's", async (ctx) => {
+      const { h, boss, team, join } = await free();
+      if (!h.setAccount) return ctx.skip();
+      const ann = await join('Ann');
+      const mine: Account = {
+        plan: 'pro', status: 'trialing', teamsLimit: 5, membersPerTeam: 10, teams: [team.id], currentPeriodEnd: 2_000_000_000_000,
+        cancelAtPeriodEnd: false, trialEnd: 2_000_000_000_000, provider: 'paddle',
+      };
+      await h.setAccount!(boss.uid, mine);
+      expect((await boss.getPlan(team.id)).account).toEqual(mine);
+      expect((await ann.getPlan(team.id)).account).toBeNull();
       await h.done?.();
     });
   });

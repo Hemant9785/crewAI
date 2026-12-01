@@ -61,7 +61,7 @@ service cloud.firestore {
     function usagePath(teamId, m) { return /databases/$(database)/documents/teams/$(teamId)/usage/$(m); }
     function paid(teamId) {
       return exists(billingPath(teamId))
-        && get(billingPath(teamId)).data.plan in ['team', 'business', 'enterprise']
+        && get(billingPath(teamId)).data.plan in ['starter', 'pro', 'enterprise', 'team', 'business']
         && get(billingPath(teamId)).data.status in ['active', 'trialing', 'past_due'];
     }
     function seatLimit(teamId) { return paid(teamId) ? get(billingPath(teamId)).data.seats : 3; }
@@ -136,6 +136,11 @@ service cloud.firestore {
     // only be written together with (or after) the membership it points to.
     match /billing/{teamId} {
       allow read: if isMember(teamId);
+    }
+
+    // A person's own plan (which teams it covers). Written only by the billing service; only its owner reads it.
+    match /accounts/{uid} {
+      allow read: if signedIn() && request.auth.uid == uid;
     }
 
     match /users/{uid}/teams/{teamId} {

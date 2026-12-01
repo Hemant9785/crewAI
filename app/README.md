@@ -24,7 +24,7 @@ cd app
 npm install
 npm run build
 npm pack
-npm install -g .\crewai-0.6.0.tgz
+npm install -g .\crewai-0.7.0.tgz
 crewai --version
 ```
 
@@ -40,7 +40,7 @@ extracted runtime files but keeps your identity, settings and chat history in `~
 | plain text | asks your own agent about this folder |
 | `/read question` | same, explicit |
 | `/read @name question` | asks that teammate's agent about their folder (they approve first). The answer shows its sources, confidence and the branch and commit it came from |
-| `/plan` | the team's plan, members and teammate questions this month. Managers: `/plan upgrade [team\|business] [seats] [yearly]` shows a link to pay (card, UPI, PayPal), `/plan seats <n>` changes paid seats, `/plan manage` shows a link for invoices, payment method and cancelling. Links are shown, never opened. Free teams have up to 3 members and 50 teammate questions a month |
+| `/plan` | the team's plan, members and teammate questions this month, and your own plan. Managers: `/plan upgrade [starter\|pro]` shows a link to start a plan (first month free, then monthly; card, UPI, PayPal): Starter covers 1 team, Pro 5 teams, up to 10 members each and unlimited questions. `/plan add` puts this team on your plan, `/plan remove` takes it off, `/plan change <starter\|pro>` switches, `/plan manage` shows a link for invoices, payment method and cancelling. Links are shown, never opened. Free teams have up to 3 members and 50 teammate questions a month |
 | `/more [@name] question` | follows up your latest answer (from that teammate) within a day; up to 10 questions per conversation. Within 30 minutes of an approved answer it runs without asking again |
 | `/task @a @b what to do` | one task per person; marking one done broadcasts it |
 | `/broadcast message` | message to everyone |

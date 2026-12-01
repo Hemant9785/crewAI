@@ -1,6 +1,6 @@
 // @ts-check
-// Firebase Admin: verifies the app's sign-in tokens and writes billing records. The Admin SDK bypasses the security
-// rules, which is why clients can read `billing/{teamId}` but never write it.
+// Firebase Admin: verifies the app's sign-in tokens and writes plans. The Admin SDK bypasses the security rules,
+// which is why clients can read `billing/{teamId}` and their own `accounts/{uid}` but never write them.
 import { cert, getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { FieldValue, getFirestore } from 'firebase-admin/firestore';
@@ -37,6 +37,10 @@ export function firestoreStore(app) {
       const s = await db.doc(`billing/${teamId}`).get();
       return s.exists ? /** @type {import('./service.js').Billing} */ (s.data()) : null;
     },
+    async account(uid) {
+      const s = await db.doc(`accounts/${uid}`).get();
+      return s.exists ? /** @type {import('./service.js').Account} */ (s.data()) : null;
+    },
     async throttle(uid, ms) {
       const ref = db.doc(`billingLimits/${uid}`);
       return db.runTransaction(async (tx) => {
@@ -47,17 +51,27 @@ export function firestoreStore(app) {
         return true;
       });
     },
-    async applyEvent(eventId, type, teamId, decide) {
-      const evRef = db.doc(`billingEvents/${eventId}`);
-      const billRef = db.doc(`billing/${teamId}`);
+    async transact({ uid, teams, eventId, type }, fn) {
+      const accRef = db.doc(`accounts/${uid}`);
+      const evRef = eventId ? db.doc(`billingEvents/${eventId}`) : null;
       return db.runTransaction(async (tx) => {
-        const [ev, bill] = await Promise.all([tx.get(evRef), tx.get(billRef)]);
-        if (ev.exists) return 'duplicate';
-        const next = decide(bill.exists ? /** @type {import('./service.js').Billing} */ (bill.data()) : null);
+        const [acc, ev] = await Promise.all([tx.get(accRef), evRef ? tx.get(evRef) : Promise.resolve(null)]);
+        if (ev?.exists) return 'duplicate';
+        const account = acc.exists ? /** @type {import('./service.js').Account} */ (acc.data()) : null;
+        const ids = [...new Set([...(account?.teams ?? []), ...teams])];
+        const snaps = await Promise.all(ids.map((t) => tx.get(db.doc(`billing/${t}`))));
+        /** @type {Record<string, import('./service.js').Billing | null>} */
+        const billings = {};
+        ids.forEach((t, i) => (billings[t] = snaps[i]?.exists ? /** @type {any} */ (snaps[i]?.data()) : null));
+        const change = fn({ account, billings });
         // Event ids only, no payloads or personal data.
-        tx.create(evRef, { type, teamId, applied: !!next, at: FieldValue.serverTimestamp() });
-        if (!next) return 'ignored';
-        tx.set(billRef, { ...next, updatedAt: FieldValue.serverTimestamp() });
+        if (evRef) tx.create(evRef, { type: type ?? '', uid, applied: !!change, at: FieldValue.serverTimestamp() });
+        if (!change) return 'ignored';
+        if (change.account) tx.set(accRef, { ...change.account, updatedAt: FieldValue.serverTimestamp() });
+        for (const [t, b] of Object.entries(change.billings)) {
+          if (b) tx.set(db.doc(`billing/${t}`), { ...b, updatedAt: FieldValue.serverTimestamp() });
+          else tx.delete(db.doc(`billing/${t}`));
+        }
         return 'applied';
       });
     },

@@ -171,33 +171,31 @@ export function mentionName(name: string): string {
 
 export type PlanRequest =
   | { sub: 'show' }
-  | { sub: 'upgrade'; plan?: 'team' | 'business'; seats?: number; interval?: 'month' | 'year' }
-  | { sub: 'manage' }
-  | { sub: 'seats'; seats: number };
+  | { sub: 'upgrade'; plan?: 'starter' | 'pro' }
+  | { sub: 'add' }
+  | { sub: 'remove' }
+  | { sub: 'change'; plan: 'starter' | 'pro' }
+  | { sub: 'manage' };
 
-export const PLAN_USAGE = 'Use /plan, /plan upgrade [team|business] [seats] [yearly], /plan seats <number> or /plan manage.';
+export const PLAN_USAGE = 'Use /plan, /plan upgrade [starter|pro], /plan add, /plan remove, /plan change <starter|pro> or /plan manage.';
 
-const seatsOf = (w: string): number | null => (/^\d{1,4}$/.test(w) ? Number(w) : null);
+const paidPlan = (w: string | undefined): 'starter' | 'pro' | null => (w === 'starter' || w === 'pro' ? w : null);
 
 export function parsePlanWords(words: string[]): PlanRequest | { error: string } {
   const [sub, ...rest] = words.map((w) => w.toLowerCase());
+  const alone = (r: PlanRequest): PlanRequest | { error: string } => (rest.length ? { error: `Type /plan ${sub} on its own.` } : r);
   if (!sub || sub === 'show' || sub === 'status') return rest.length ? { error: PLAN_USAGE } : { sub: 'show' };
-  if (sub === 'manage' || sub === 'billing' || sub === 'invoices') return rest.length ? { error: 'Type /plan manage on its own.' } : { sub: 'manage' };
-  if (sub === 'seats') {
-    const n = rest.length === 1 ? seatsOf(rest[0]!) : null;
-    return n ? { sub: 'seats', seats: n } : { error: 'Say how many seats: /plan seats 10.' };
+  if (sub === 'manage' || sub === 'billing' || sub === 'invoices' || sub === 'cancel') return alone({ sub: 'manage' });
+  if (sub === 'add') return alone({ sub: 'add' });
+  if (sub === 'remove') return alone({ sub: 'remove' });
+  if (sub === 'change' || sub === 'switch') {
+    const plan = rest.length === 1 ? paidPlan(rest[0]) : null;
+    return plan ? { sub: 'change', plan } : { error: 'Say which plan: /plan change pro or /plan change starter.' };
   }
-  if (sub === 'upgrade' || sub === 'buy') {
-    const out: Extract<PlanRequest, { sub: 'upgrade' }> = { sub: 'upgrade' };
-    for (const w of rest) {
-      const n = seatsOf(w);
-      if (w === 'team' || w === 'business') out.plan = w;
-      else if (n) out.seats = n;
-      else if (w === 'yearly' || w === 'year' || w === 'annual') out.interval = 'year';
-      else if (w === 'monthly' || w === 'month') out.interval = 'month';
-      else return { error: `"${w}" is not a plan, a number of seats, or yearly/monthly. ${PLAN_USAGE}` };
-    }
-    return out;
+  if (sub === 'upgrade' || sub === 'buy' || sub === 'start') {
+    if (rest.length === 0) return { sub: 'upgrade' };
+    const plan = rest.length === 1 ? paidPlan(rest[0]) : null;
+    return plan ? { sub: 'upgrade', plan } : { error: `"${rest.join(' ')}" is not a plan. Plans are starter (1 team) and pro (5 teams). ${PLAN_USAGE}` };
   }
   return { error: PLAN_USAGE };
 }

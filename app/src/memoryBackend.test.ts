@@ -1,7 +1,7 @@
 import { runThreadContract } from './testing/threadContract.js';
 import { runContract } from './testing/contract.js';
 import { MemoryStore } from './memoryBackend.js';
-import { usageMonth, type Billing } from './types.js';
+import { usageMonth, type Account, type Billing } from './types.js';
 
 runContract('memory', () => {
   const clock = { t: 1_000_000 };
@@ -11,6 +11,7 @@ runContract('memory', () => {
     user: async () => store.backendFor(`u${++n}`),
     setBilling: async (teamId: string, b: Billing | null) => store.setBilling(teamId, b),
     setUsage: async (teamId: string, q: number) => void store.usage.set(`${teamId}/${usageMonth(clock.t)}`, q),
+    setAccount: async (uid: string, a: Account | null) => store.setAccount(uid, a),
     advance: (ms: number) => {
       clock.t += ms;
     },

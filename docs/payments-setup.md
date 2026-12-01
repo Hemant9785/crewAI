@@ -1,5 +1,13 @@
 # Payments: what the owner does to start getting paid
 
+> **Plans changed on 2026-12-02 (task 37).** Plans are bought by a manager, not per member: **Starter** ₹99 / $2 a
+> month (1 team) and **Pro** ₹399 / $5 a month (5 teams), up to 10 members a team, unlimited questions, the first
+> month free with a card or UPI taken at the start (once per person); Free stays at 3 members and 50 questions a
+> month per team; Enterprise by invoice. Billing service settings: `PADDLE_PRICE_STARTER`, `PADDLE_PRICE_STARTER_NOTRIAL`,
+> `PADDLE_PRICE_PRO`, `PADDLE_PRICE_PRO_NOTRIAL`. Commands: `/plan upgrade [starter|pro]`, `/plan add`, `/plan remove`,
+> `/plan change <starter|pro>`, `/plan manage`. Where the steps below mention Team/Business, seats or yearly prices,
+> read them with this in mind.
+
 Status 2026-12-01: the code is ready and tested locally (see "What is built"). Nothing is deployed and no Paddle
 account exists yet. Follow the steps in order; each says where the value you get goes. Never paste a secret key into
 the repository, a chat, a task or a commit.
