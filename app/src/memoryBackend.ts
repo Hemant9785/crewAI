@@ -14,6 +14,7 @@ import {
   type PlanInfo,
   isPaid,
   PLAN_LIMITS,
+  ownedTeamLimit,
   memberLimit,
   questionLimit,
   usageMonth,
@@ -33,7 +34,7 @@ import {
   THREAD_LIMITS,
 } from './types.js';
 import { parsePrUrl } from './pr.js';
-import { questionsUsedMessage, seatsFullMessage } from './plans.js';
+import { ownedTeamsMessage, questionsUsedMessage, seatsFullMessage } from './plans.js';
 
 interface TeamRow extends Team {
   taskSeq: number;
@@ -85,6 +86,10 @@ export class MemoryStore {
     if (a) this.accounts.set(uid, structuredClone(a));
     else this.accounts.delete(uid);
     this.changed();
+  }
+  /** How many open teams this person may own (the rules' teamAllowance). */
+  ownedTeamAllowance(uid: string): number {
+    return this.opts.unlimited ? Number.MAX_SAFE_INTEGER : ownedTeamLimit(this.accounts.get(uid) ?? null);
   }
   /** The plan the limits use. */
   planOf(teamId: string): Billing | null {
@@ -155,6 +160,9 @@ class MemoryBackend implements Backend {
   async createTeam(teamName: string, displayName: string): Promise<Team> {
     const name = bounded(teamName, LIMITS.name, 'Team name');
     const me = checkName(displayName, 'Your name');
+    const owned = [...this.s.teams.values()].filter((t) => t.ownerUid === this.uid && t.closedAt === undefined).length;
+    const allowed = this.s.ownedTeamAllowance(this.uid);
+    if (owned >= allowed) throw new BackendError('limit', ownedTeamsMessage(owned, allowed));
     const id = randomUUID();
     const now = this.s.now();
     const team: TeamRow = { id, name, ownerUid: this.uid, createdAt: now, taskSeq: 0 };

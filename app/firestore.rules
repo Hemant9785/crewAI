@@ -66,6 +66,18 @@ service cloud.firestore {
     }
     function seatLimit(teamId) { return paid(teamId) ? get(billingPath(teamId)).data.seats : 3; }
     function countOf(d) { return d.get('memberCount', 0); }
+    // Teams a person owns and has not closed, kept at `owned/{uid}`. Free and Starter let you own 1 open team,
+    // Pro as many as its plan covers. The numbers match ownedTeamLimit in src/types.ts.
+    function ownedPath(uid) { return /databases/$(database)/documents/owned/$(uid); }
+    function accountPath(uid) { return /databases/$(database)/documents/accounts/$(uid); }
+    function ownedCount(uid) { return exists(ownedPath(uid)) ? get(ownedPath(uid)).data.get('teams', 0) : 0; }
+    function teamAllowance(uid) {
+      return exists(accountPath(uid))
+          && get(accountPath(uid)).data.plan in ['starter', 'pro', 'enterprise']
+          && get(accountPath(uid)).data.status in ['active', 'trialing', 'past_due']
+          && get(accountPath(uid)).data.teamsLimit > 1
+        ? get(accountPath(uid)).data.teamsLimit : 1;
+    }
     // This month on the server's clock (UTC), as "2026-12" ("2026-1" in January).
     function monthId() { return string(request.time.year()) + '-' + string(request.time.month()); }
     // Each new question adds one to this month's count in the same write; Free teams stop at 50.
@@ -143,6 +155,27 @@ service cloud.firestore {
       allow read: if signedIn() && request.auth.uid == uid;
     }
 
+    // How many open teams a person owns. It moves only with a real team creation (+1) or a real closing (-1).
+    match /owned/{uid} {
+      allow read: if signedIn() && request.auth.uid == uid;
+      allow create, update: if signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['teams', 'lastTeam', 'lastClosed'])
+        && request.resource.data.teams is int
+        && (
+          (request.resource.data.teams == ownedCount(uid) + 1
+            && request.resource.data.lastTeam is string
+            && !exists(teamPath(request.resource.data.lastTeam))
+            && existsAfter(teamPath(request.resource.data.lastTeam))
+            && getAfter(teamPath(request.resource.data.lastTeam)).data.ownerUid == uid)
+          || (request.resource.data.lastClosed is string
+            && exists(teamPath(request.resource.data.lastClosed))
+            && get(teamPath(request.resource.data.lastClosed)).data.ownerUid == uid
+            && !('closedAt' in get(teamPath(request.resource.data.lastClosed)).data)
+            && ('closedAt' in getAfter(teamPath(request.resource.data.lastClosed)).data)
+            && request.resource.data.teams == (ownedCount(uid) > 0 ? ownedCount(uid) - 1 : 0))
+        );
+    }
+
     match /users/{uid}/teams/{teamId} {
       allow read, delete: if signedIn() && request.auth.uid == uid;
       allow create, update: if signedIn() && request.auth.uid == uid
@@ -160,7 +193,11 @@ service cloud.firestore {
         && okText(request.resource.data.name, 40)
         && request.resource.data.taskSeq == 0
         && request.resource.data.memberCount == 1
-        && request.resource.data.createdAt is number;
+        && request.resource.data.createdAt is number
+        // The owner's count of open teams grows by one in the same write, within what their plan allows.
+        && getAfter(ownedPath(request.auth.uid)).data.lastTeam == teamId
+        && getAfter(ownedPath(request.auth.uid)).data.teams == ownedCount(request.auth.uid) + 1
+        && getAfter(ownedPath(request.auth.uid)).data.teams <= teamAllowance(request.auth.uid);
       // Task numbers: one transaction may reserve up to 8 numbers (one per assignee).
       allow update: if isMember(teamId)
         && changed(['taskSeq'])

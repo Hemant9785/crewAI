@@ -210,6 +210,30 @@ describe('firestore rules: plans, seats and question counts', () => {
     expect(await denied(setDoc(doc(db(boss), 'billingEvents', 'evt_1'), { type: 'x' }))).toBe('denied');
   });
 
+  it('moves the owned-team count only with a real team creation or closing', async () => {
+    const boss = await connect();
+    const ann = await connect();
+    const team = await boss.createTeam('Acme', 'Boss');
+    const owned = (b: Backend) => doc(db(b), 'owned', b.uid);
+    expect((await getDoc(owned(boss))).data()).toMatchObject({ teams: 1, lastTeam: team.id });
+    // Lowering it without closing a team, or raising it without creating one, is refused.
+    expect(await denied(setDoc(owned(boss), { teams: 0, lastClosed: team.id }, { merge: true }))).toBe('denied');
+    expect(await denied(setDoc(owned(boss), { teams: 2, lastTeam: team.id }, { merge: true }))).toBe('denied');
+    // Creating a team without counting it, or counting it as someone else's, is refused.
+    const raw = doc(collection(db(boss), 'teams'));
+    expect(await denied(setDoc(raw, { name: 'Sneaky', ownerUid: boss.uid, createdAt: Date.now(), taskSeq: 0, memberCount: 1 }))).toBe('denied');
+    const b2 = writeBatch(db(ann));
+    const raw2 = doc(collection(db(ann), 'teams'));
+    b2.set(raw2, { name: 'Mine', ownerUid: ann.uid, createdAt: Date.now(), taskSeq: 0, memberCount: 1 });
+    b2.set(doc(db(ann), 'owned', boss.uid), { teams: 2, lastTeam: raw2.id });
+    expect(await denied(b2.commit())).toBe('denied');
+    // Others cannot read your count.
+    expect(await denied(getDoc(doc(db(ann), 'owned', boss.uid)))).toBe('denied');
+    // Closing frees the place.
+    await boss.closeTeam(team.id);
+    expect((await getDoc(owned(boss))).data()).toMatchObject({ teams: 0, lastClosed: team.id });
+  });
+
   it('lets people read only their own plan and nobody write one', async () => {
     const boss = await connect();
     const ann = await connect();

@@ -16,6 +16,11 @@ export interface Harness {
   setAccount?(uid: string, a: Account | null): Promise<void>;
 }
 
+/** A personal Pro plan, so one person may own up to 5 open teams. */
+export const PRO: Account = {
+  plan: 'pro', status: 'active', teamsLimit: 5, membersPerTeam: 10, teams: [], currentPeriodEnd: 0, cancelAtPeriodEnd: false, trialEnd: 0, provider: 'paddle',
+};
+
 /** A paid plan with room for everyone, for tests about other things. */
 export const ROOMY: Billing = {
   plan: 'enterprise', status: 'active', seats: 1000, interval: 'year', currentPeriodEnd: 0, cancelAtPeriodEnd: false, provider: 'invoice', ownerUid: '',
@@ -81,6 +86,8 @@ export function runContract(label: string, make: () => Promise<Harness> | Harnes
 
     it('lists only my own teams, with my role and name, and drops ones I left or was removed from', async () => {
       const { h, boss, team, join } = await setup();
+      // Owning two open teams needs a plan that covers more than one.
+      await h.setAccount?.(boss.uid, PRO);
       const other = await boss.createTeam('Second', 'Boss2');
       const ann = await join('Ann');
       const bob = await join('Bob');
@@ -450,6 +457,30 @@ export function runContract(label: string, make: () => Promise<Harness> | Harnes
       const { h, team } = await free();
       const outsider = await h.user();
       expect(await code(outsider.getPlan(team.id))).toBe('permission-denied');
+      await h.done?.();
+    });
+
+    it('lets a person own one open team, more on Pro, and frees a place when they close one', async (ctx) => {
+      const { h, boss, team } = await free();
+      if (!h.setAccount) return ctx.skip();
+      expect(await code(boss.createTeam('Second', 'Boss'))).toBe('limit');
+      // Joining other people's teams is not limited.
+      const other = await h.user();
+      const theirs = await other.createTeam('Theirs', 'Other');
+      await boss.joinTeam((await other.createInvite(theirs.id)).code, 'Boss');
+      expect((await boss.listMyTeams()).length).toBe(2);
+      // Closing the team you own makes room for a new one.
+      await boss.closeTeam(team.id);
+      const next = await boss.createTeam('Next', 'Boss');
+      expect(await code(boss.createTeam('Third', 'Boss'))).toBe('limit');
+      // Pro lets you own up to 5.
+      await h.setAccount!(boss.uid, PRO);
+      for (const n of ['B', 'C', 'D', 'E']) await boss.createTeam(n, 'Boss');
+      expect(await code(boss.createTeam('F', 'Boss'))).toBe('limit');
+      // When the plan ends, the teams stay, but no new one can be started.
+      await h.setAccount!(boss.uid, { ...PRO, status: 'canceled' });
+      expect(await code(boss.createTeam('G', 'Boss'))).toBe('limit');
+      expect((await boss.listMyTeams()).some((t) => t.team.id === next.id)).toBe(true);
       await h.done?.();
     });
 

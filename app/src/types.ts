@@ -264,6 +264,13 @@ export const FREE_PLAN = { members: 3, questionsPerMonth: 50 } as const;
 export function isPaid(b: { plan: string; status: BillingStatus } | null | undefined): boolean {
   return !!b && b.plan !== 'free' && (b.status === 'active' || b.status === 'trialing' || b.status === 'past_due');
 }
+/**
+ * How many open teams a person may own: 1, or as many as their paid plan covers (Pro: 5). Joining other people's
+ * teams is not limited. The same rule is in firestore.rules (teamAllowance).
+ */
+export function ownedTeamLimit(a: Account | null | undefined): number {
+  return a && isPaid(a) && a.teamsLimit > 1 ? a.teamsLimit : 1;
+}
 export function memberLimit(b: Billing | null | undefined): number {
   return b && isPaid(b) ? b.seats : FREE_PLAN.members;
 }

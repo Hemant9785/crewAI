@@ -16,6 +16,13 @@ export function seatsFullMessage(teamName: string, b: Billing | null | undefined
       `(first month free, then Starter or Pro, up to ${PLAN_LIMITS.starter.members} members a team).`;
 }
 
+export function ownedTeamsMessage(owned: number, limit: number): string {
+  return limit > 1
+    ? `You already own ${owned} open teams, the most your plan allows. Close one you own (leaving a team you own closes it) to start another.`
+    : `You already own ${owned === 1 ? 'an open team' : `${owned} open teams`}. Free and Starter let you own 1 team (you can still join any number of ` +
+      `other people's teams). Close the one you own, or upgrade to Pro (${PLAN_LIMITS.pro.teams} teams) with /plan upgrade pro in it.`;
+}
+
 export function questionsUsedMessage(): string {
   return `Free teams can ask ${FREE_PLAN.questionsPerMonth} teammate questions a month (follow-ups count), and this team has used them. ` +
     'A manager can upgrade with /plan upgrade (first month free); the count starts again on the 1st (UTC).';

@@ -37,7 +37,7 @@ import {
 import { boundDetails } from './answerDetails.js';
 import { BackendError, type Backend, type Unsubscribe } from './backend.js';
 import { parsePrUrl } from './pr.js';
-import { questionsUsedMessage, seatsFullMessage } from './plans.js';
+import { ownedTeamsMessage, questionsUsedMessage, seatsFullMessage } from './plans.js';
 import { THREAD_LIMITS, type Thread, type ThreadKind, type ThreadMessage, type ThreadStatus, type Verdict } from './types.js';
 import type { Identity } from './config.js';
 import type { FirebaseSettings } from './firebaseConfig.js';
@@ -51,6 +51,7 @@ import {
   type BillingAction,
   type PlanInfo,
   memberLimit,
+  ownedTeamLimit,
   questionLimit,
   usageMonth,
   validName,
@@ -260,6 +261,7 @@ export class FirebaseBackend implements Backend {
   /** My own list of teams. Only a hint: membership documents decide access, so listMyTeams checks each one. */
   private myTeamRef = (teamId: string) => doc(this.db, 'users', this.uid, 'teams', teamId);
   private memberRef = (teamId: string, uid = this.uid) => doc(this.db, 'teams', teamId, 'members', uid);
+  private ownedRef = () => doc(this.db, 'owned', this.uid);
   private async myName(teamId: string): Promise<string> {
     const s = await getDoc(this.memberRef(teamId));
     if (!s.exists()) throw new BackendError('permission-denied', 'You are not in this team.');
@@ -272,10 +274,18 @@ export class FirebaseBackend implements Backend {
     if (!name || name.length > LIMITS.name) throw new BackendError('invalid', 'Give the team a short name.');
     if (!validName(me)) throw new BackendError('invalid', 'Your name can use letters, numbers, dots, dashes and underscores (no spaces).');
     return guard(async () => {
+      const [owned, account] = await Promise.all([
+        getDoc(this.ownedRef()),
+        getDoc(doc(this.db, 'accounts', this.uid)).catch(() => null),
+      ]);
+      const count = owned.exists() ? Number((owned.data() as DocumentData).teams ?? 0) : 0;
+      const limit = ownedTeamLimit(account ? toAccount(account) : null);
+      if (count >= limit) throw new BackendError('limit', ownedTeamsMessage(count, limit));
       const ref = doc(collection(this.db, 'teams'));
       const now = this.serverNow();
       const b = writeBatch(this.db);
       b.set(ref, { name, ownerUid: this.uid, createdAt: now, taskSeq: 0, memberCount: 1 });
+      b.set(this.ownedRef(), { teams: count + 1, lastTeam: ref.id }, { merge: true });
       b.set(doc(this.db, 'teams', ref.id, 'names', lower(me)), { uid: this.uid, name: me });
       b.set(this.memberRef(ref.id), {
         name: me, role: 'manager', lastSeen: serverTimestamp(), agent: null, project: '', joinedAt: serverTimestamp(),
@@ -401,7 +411,18 @@ export class FirebaseBackend implements Backend {
   }
 
   async closeTeam(teamId: string): Promise<void> {
-    return guard(() => updateDoc(this.teamRef(teamId), { closedAt: serverTimestamp() })).catch((e: unknown) => {
+    return guard(async () => {
+      const [team, owned] = await Promise.all([getDoc(this.teamRef(teamId)), getDoc(this.ownedRef())]);
+      const mine = team.exists() && (team.data() as DocumentData).ownerUid === this.uid;
+      const b = writeBatch(this.db);
+      b.update(this.teamRef(teamId), { closedAt: serverTimestamp() });
+      // Closing a team you own frees a place for another one.
+      if (mine) {
+        const count = owned.exists() ? Number((owned.data() as DocumentData).teams ?? 0) : 0;
+        b.set(this.ownedRef(), { teams: Math.max(0, count - 1), lastClosed: teamId }, { merge: true });
+      }
+      await b.commit();
+    }).catch((e: unknown) => {
       if (e instanceof BackendError && e.code === 'permission-denied') {
         throw new BackendError('permission-denied', 'Only the team owner can close the team.');
       }

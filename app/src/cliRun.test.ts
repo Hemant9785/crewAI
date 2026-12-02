@@ -57,7 +57,7 @@ function split(line: string): string[] {
 }
 
 async function team() {
-  const cloud = new MemoryStore();
+  const cloud = new MemoryStore(Date.now, { unlimited: true });
   const hemant = laptop(cloud, 'hemant');
   const priya = laptop(cloud, 'priya');
   expect((await hemant.cli('team create "Apollo" --as Hemant')).code).toBe(0);
@@ -101,7 +101,7 @@ describe('crewai command: teams', () => {
   });
 
   it('explains what is missing instead of guessing', async () => {
-    const cloud = new MemoryStore();
+    const cloud = new MemoryStore(Date.now, { unlimited: true });
     const a = laptop(cloud, 'a');
     expect((await a.cli('team create Apollo')).json).toMatchObject({ ok: false, error: 'needs-name' });
     expect((await a.cli('tasks')).json).toMatchObject({ ok: false, error: 'no-team' });
@@ -263,7 +263,7 @@ describe('crewai command: inbox and approvals', () => {
   });
 
   it('reports a missing coding agent instead of approving', async () => {
-    const cloud = new MemoryStore();
+    const cloud = new MemoryStore(Date.now, { unlimited: true });
     const hemant = laptop(cloud, 'hemant');
     const priya = laptop(cloud, 'priya', { runner: fakeRunner([], () => '') });
     await hemant.cli('team create Apollo --as Hemant');
