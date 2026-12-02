@@ -74,8 +74,22 @@ export async function world(n: number, opts: { agents?: AgentName[] } = {}) {
     Object.defineProperty(out, 'columns', { value: columns, configurable: true });
     Object.defineProperty(out, 'rows', { value: rows, configurable: true });
     out.emit('resize');
-    await tick(150);
-    return { ui, type, frame, waitFor };
+    // Wait for the redraw at the new size (a fixed pause was too short on a busy machine): the screen fills the
+    // terminal's height, one line short of it so the cursor line does not scroll.
+    await vi.waitFor(() => expect(frame().split('\n').length).toBe(rows - 1));
+    await tick(60);
+    /**
+     * A key whose result shows on screen. Right after a screen appears, Ink may still be attaching its key handler
+     * (it does so after drawing), so on a slow machine the first press can go nowhere; press again until it shows.
+     * Use only for keys where a second press is harmless.
+     */
+    const press = async (key: string, shows: string) => {
+      await vi.waitFor(async () => {
+        if (!frame().includes(shows)) await type(key);
+        expect(frame()).toContain(shows);
+      }, { interval: 1000 });
+    };
+    return { ui, type, frame, waitFor, press };
   };
   return { boss, team, cloud, mount, holder, store };
 }

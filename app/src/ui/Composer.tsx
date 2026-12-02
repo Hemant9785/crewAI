@@ -4,6 +4,7 @@ import { COMMANDS, activeMention, mentionName } from '../commands.js';
 import { isOnline, type Member } from '../types.js';
 import { StatusBar } from './chrome.js';
 import { applyEdit } from './editing.js';
+import { useLive } from './useLive.js';
 import { GLYPHS, personColor, theme } from './theme.js';
 
 export interface ComposerProps {
@@ -32,24 +33,25 @@ const STRICT_NO_ARGS = ['leave', 'invite', 'tasks', 'threads', 'new', 'help', 'q
 const OPTIONAL_ARGS = ['team', 'agent'];
 
 export function Composer({ members, meUid, history, now, onSubmit, onEmptyChange, onTab, placeholder, restore, active = true, hint, mode = 'CHAT' }: ComposerProps) {
-  const [value, setValue] = useState('');
-  const [cursor, setCursor] = useState(0);
-  const [sel, setSel] = useState(0);
-  const [hist, setHist] = useState(-1);
-  /** The text for which the user closed the menu with Esc; the menu stays closed until the text changes. */
-  const [closedFor, setClosedFor] = useState<string | null>(null);
+  const [live, update] = useLive({ value: '', cursor: 0, sel: 0, hist: -1, closedFor: null as string | null });
   const draft = useRef('');
 
-  const slash = /^\/(\S*)$/.exec(value);
-  const cmds = slash ? COMMANDS.filter((c) => c.name.startsWith(slash[1]!.toLowerCase())) : [];
-  const mention = slash ? null : activeMention(value.slice(0, cursor));
-  const people = mention
-    ? members.filter((m) => mentionName(m.name).toLowerCase().startsWith(mention.query.toLowerCase()))
-    : [];
-  const menuClosed = closedFor === value;
-  const open: 'cmd' | 'mention' | null = menuClosed ? null : cmds.length ? 'cmd' : people.length ? 'mention' : null;
-  const count = open === 'cmd' ? cmds.length : people.length;
-  const shown = Math.min(sel, Math.max(0, count - 1));
+  /** Menus and mentions for a given text, worked out from the live state so a key never acts on an old redraw. */
+  const view = (st: ReturnType<typeof live>) => {
+    const slash = /^\/(\S*)$/.exec(st.value);
+    const cmds = slash ? COMMANDS.filter((c) => c.name.startsWith(slash[1]!.toLowerCase())) : [];
+    const mention = slash ? null : activeMention(st.value.slice(0, st.cursor));
+    const people = mention
+      ? members.filter((m) => mentionName(m.name).toLowerCase().startsWith(mention.query.toLowerCase()))
+      : [];
+    const open: 'cmd' | 'mention' | null = st.closedFor === st.value ? null : cmds.length ? 'cmd' : people.length ? 'mention' : null;
+    const count = open === 'cmd' ? cmds.length : people.length;
+    const shown = Math.min(st.sel, Math.max(0, count - 1));
+    return { cmds, mention, people, open, count, shown };
+  };
+
+  const { value, cursor } = live();
+  const { cmds, people, open, count, shown } = view(live());
   const first = Math.max(0, Math.min(shown - MENU_ROWS + 1, count - MENU_ROWS));
   const inView = (i: number) => i >= first && i < first + MENU_ROWS;
 
@@ -57,20 +59,23 @@ export function Composer({ members, meUid, history, now, onSubmit, onEmptyChange
     onEmptyChange?.(value === '');
   }, [value, onEmptyChange]);
 
-  const set = (v: string, c = v.length) => {
-    setValue(v);
-    setCursor(c);
-    setSel(0);
-  };
+  const set = (v: string, c = v.length) => update({ value: v, cursor: c, sel: 0 });
 
   const restored = useRef(0);
   useEffect(() => {
     if (!restore || restore.n === restored.current) return;
     restored.current = restore.n;
-    if (value === '') set(restore.text);
+    if (live().value === '') set(restore.text);
   }, [restore]);
 
   useInput((input, key) => {
+    const st = live();
+    const { value, cursor, hist } = st;
+    const { cmds, mention, people, open, count, shown } = view(st);
+    const insertMention = (m: Member) => {
+      const head = `${value.slice(0, mention!.start)}@${mentionName(m.name)} `;
+      set(head + value.slice(cursor), head.length);
+    };
     if (key.return) {
       if (open === 'cmd') {
         const c = cmds[shown]!;
@@ -88,7 +93,7 @@ export function Composer({ members, meUid, history, now, onSubmit, onEmptyChange
       const text = value.trim();
       if (!text) return;
       onSubmit(text);
-      setHist(-1);
+      update({ hist: -1 });
       set('');
       return;
     }
@@ -103,44 +108,31 @@ export function Composer({ members, meUid, history, now, onSubmit, onEmptyChange
     if (key.escape) {
       // Esc closes an open menu and keeps the text (a lone "/" is just the menu, so it goes too).
       // With no menu open, it clears the box.
-      if (open && value !== '/') {
-        setSel(0);
-        setClosedFor(value);
-      } else set('');
+      if (open && value !== '/') update({ sel: 0, closedFor: value });
+      else set('');
       return;
     }
     if (key.upArrow || key.downArrow) {
       if (open) {
-        setSel((shown + (key.downArrow ? 1 : count - 1)) % count);
+        update({ sel: (shown + (key.downArrow ? 1 : count - 1)) % count });
         return;
       }
       if (history.length === 0) return;
       if (key.upArrow) {
         if (hist === -1) draft.current = value;
         const next = Math.min(hist + 1, history.length - 1);
-        setHist(next);
+        update({ hist: next });
         set(history[history.length - 1 - next]!);
       } else if (hist >= 0) {
         const next = hist - 1;
-        setHist(next);
+        update({ hist: next });
         set(next === -1 ? draft.current : history[history.length - 1 - next]!);
       }
       return;
     }
     const r = applyEdit(value, cursor, input, key);
-    if (r) {
-      setValue(r.value);
-      setCursor(r.cursor);
-      setSel(0);
-      setHist(-1);
-    }
+    if (r) update({ value: r.value, cursor: r.cursor, sel: 0, hist: -1 });
   }, { isActive: active });
-
-  function insertMention(m: Member) {
-    const start = mention!.start;
-    const head = `${value.slice(0, start)}@${mentionName(m.name)} `;
-    set(head + value.slice(cursor), head.length);
-  }
 
   const before = value.slice(0, cursor);
   const at = value.slice(cursor, cursor + 1) || ' ';

@@ -7,6 +7,7 @@ import { threadLabel } from '../threads.js';
 import type { Thread, ThreadMessage, Verdict } from '../types.js';
 import { Header, Pill, StatusBar } from './chrome.js';
 import { applyEdit } from './editing.js';
+import { useLive, useLiveState } from './useLive.js';
 import { GLYPHS, initials, personColor, theme } from './theme.js';
 import { INDENT, type Line } from './feed.js';
 import { LineText, Panel } from './Panels.js';
@@ -54,11 +55,11 @@ export function ThreadsView({
   onClose: () => void;
 }) {
   const shown = taskId ? threads.filter((t) => t.taskId === taskId) : threads;
-  const [selId, setSelId] = useState(initialId ?? '');
-  const [pane, setPane] = useState<Pane>(initialId ? 'detail' : 'list');
+  const [selId, setSelId, getSelId] = useLiveState(initialId ?? '');
+  const [pane, setPane, getPane] = useLiveState<Pane>(initialId ? 'detail' : 'list');
   const [messages, setMessages] = useState<ThreadMessage[]>([]);
-  const [text, setText] = useState('');
-  const [cursor, setCursor] = useState(0);
+  const [box, setBox] = useLive({ text: '', cursor: 0 });
+  const { text, cursor } = box();
   const [verdictIx, setVerdictIx] = useState(0);
   const [scroll, setScroll] = useState(0);
   const [notice, setNotice] = useState('');
@@ -81,18 +82,24 @@ export function ThreadsView({
   }, [sel?.id, sel?.updatedAt, pane]);
 
   const send = async () => {
-    if (!sel || !text.trim()) return;
-    const err = await engine.reply(sel.id, text.trim(), isReviewer ? VERDICTS[verdictIx]!.v : undefined);
+    const sending = box().text.trim();
+    const sel = shown.find((t) => t.id === getSelId()) ?? shown[0];
+    if (!sel || !sending) return;
+    const err = await engine.reply(sel.id, sending, isReviewer ? VERDICTS[verdictIx]!.v : undefined);
     if (err) setNotice(err);
     else {
-      setText('');
-      setCursor(0);
+      // Keep anything typed while it was sending.
+      if (box().text.trim() === sending) setBox({ text: '', cursor: 0 });
       setNotice('');
       setScroll(0);
     }
   };
 
   useInput((input, key) => {
+    const pane = getPane();
+    const sel = shown.find((t) => t.id === getSelId()) ?? shown[0];
+    const isReviewer = !!sel && sel.kind === 'review' && sel.createdByUid !== meUid;
+    const isAuthor = !!sel && sel.createdByUid === meUid;
     if (pane === 'list') {
       if (key.escape || input === 'q') return onClose();
       const at = Math.max(0, shown.findIndex((t) => t.id === sel?.id));
@@ -103,10 +110,8 @@ export function ThreadsView({
     }
     // detail: the keyboard is a text box
     if (key.escape) {
-      if (text) {
-        setText('');
-        setCursor(0);
-      } else setPane('list');
+      if (box().text) setBox({ text: '', cursor: 0 });
+      else setPane('list');
       return;
     }
     if (key.pageUp) return setScroll((s) => s + 5);
@@ -124,11 +129,8 @@ export function ThreadsView({
       if (sel && isAuthor) void engine.setThreadStatus(sel.id, sel.status === 'open' ? 'closed' : 'open').then((e) => e && setNotice(e));
       return;
     }
-    const r = applyEdit(text, cursor, input, key);
-    if (r) {
-      setText(r.value);
-      setCursor(r.cursor);
-    }
+    const r = applyEdit(box().text, box().cursor, input, key);
+    if (r) setBox({ text: r.value, cursor: r.cursor });
   });
 
   const listW = narrow ? size.columns : 40;

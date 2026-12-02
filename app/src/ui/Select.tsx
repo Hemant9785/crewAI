@@ -1,7 +1,7 @@
 import { Box, Text, useInput } from 'ink';
-import { useState } from 'react';
 import { StatusBar } from './chrome.js';
 import { GLYPHS, theme } from './theme.js';
+import { useLive } from './useLive.js';
 
 export interface SelectOption {
   label: string;
@@ -16,13 +16,15 @@ export function Select({
   hotkeys?: Record<string, () => void>;
   footer?: string;
 }) {
-  const [i, setI] = useState(0);
+  const [live, update] = useLive({ i: 0 });
   useInput((input, key) => {
-    if (key.upArrow) setI((i + options.length - 1) % options.length);
-    else if (key.downArrow) setI((i + 1) % options.length);
+    const { i } = live();
+    if (key.upArrow) update({ i: (i + options.length - 1) % options.length });
+    else if (key.downArrow) update({ i: (i + 1) % options.length });
     else if (key.return) onSelect(i);
     else if (input && hotkeys?.[input]) hotkeys[input]!();
   });
+  const { i } = live();
   return (
     <Box flexDirection="column">
       {options.map((o, n) => (

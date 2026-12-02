@@ -39,10 +39,12 @@ describe('private conversations on screen', () => {
     await m.type(KEY.enter);
     await vi.waitFor(() => expect(m.frame()).toContain('Conversation · 1'));
     expect(m.frame()).toContain('Hemant: Which'); // the row is cut to the list width
-    await m.type(KEY.enter); // open it
-    await vi.waitFor(() => expect(m.frame()).toContain('Follow-up · with Hemant'));
+    // Open it. The detail is already drawn beside the list, so wait for the reply box to take the keys.
+    await m.press(KEY.enter, 'enter send');
+    expect(m.frame()).toContain('Follow-up · with Hemant');
     expect(m.frame()).toContain('Which design should the form follow?');
-    for (const ch of 'Use the new one') await m.type(ch);
+    // Keys written back to back, before any redraw, must all arrive (a slow machine once lost the space).
+    for (const ch of 'Use the new one') m.ui.stdin.write(ch);
     await m.type(KEY.enter);
     await vi.waitFor(() => expect(mine(w.cloud, w.team.id, 'u-Hemant')[0]?.lastText).toBe('Use the new one'));
     await vi.waitFor(() => expect(m.frame()).toContain('Use the new one'));
@@ -80,8 +82,8 @@ describe('private conversations on screen', () => {
     await m.type('/threads');
     await m.type(KEY.enter);
     await vi.waitFor(() => expect(m.frame()).toContain('acme/web#88'));
-    await m.type(KEY.enter);
-    await vi.waitFor(() => expect(m.frame()).toContain(PR));
+    await m.press(KEY.enter, 'enter send');
+    expect(m.frame()).toContain(PR);
     expect(m.frame()).toContain('ctrl+o opens it');
     expect(m.frame()).toContain('Approve');
     expect(m.frame()).toContain('Request changes');
@@ -102,8 +104,8 @@ describe('private conversations on screen', () => {
     await m.type('/threads');
     await m.type(KEY.enter);
     await vi.waitFor(() => expect(m.frame()).toContain('acme/web#88'));
-    await m.type(KEY.enter);
-    await vi.waitFor(() => expect(m.frame()).toContain(PR));
+    await m.press(KEY.enter, 'enter send');
+    expect(m.frame()).toContain(PR);
     expect(m.frame()).not.toContain('Request changes'); // the author does not pick a verdict
     expect(m.frame()).toContain('ctrl+x close');
   });
@@ -113,12 +115,10 @@ describe('private conversations on screen', () => {
     const hem = w.cloud.backendFor('u-Hemant');
     await hem.createTasks(w.team.id, [{ assigneeUid: 'u-boss', assigneeName: 'Boss', text: 'Build the form' }]);
     const m = await w.mount(120, 30);
-    await m.type(KEY.tab);
+    await m.type(KEY.tab); // Tab toggles, so it is pressed once; the chat box has been listening since the start
     await vi.waitFor(() => expect(m.frame()).toContain('enter to open'));
-    await m.type(KEY.enter);
-    await vi.waitFor(() => expect(m.frame()).toContain('[f] Ask follow-up'));
-    await m.type('f');
-    await vi.waitFor(() => expect(m.frame()).toContain('Goes only to the other person on this task'));
+    await m.press(KEY.enter, '[f] Ask follow-up');
+    await m.press('f', 'Goes only to the other person on this task');
     for (const ch of 'Which design?') await m.type(ch);
     await m.type(KEY.enter);
     await vi.waitFor(() => expect(m.frame()).toContain('Asked Hemant about T-1'));

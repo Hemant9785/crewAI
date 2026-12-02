@@ -48,16 +48,14 @@ describe('wide layout (split view)', () => {
     for (let i = 0; i < 8 && !m.frame().includes('T-1 · you · from Boss'); i++) await m.type(KEY.down);
     expect(m.frame()).toContain('T-1 · you · from Boss');
     expect(m.frame()).toContain('Implement the submit button'); // peek shows the start of the text
-    await m.type(KEY.enter);
-    await vi.waitFor(() => expect(m.frame()).toContain('esc back to chat'));
+    await m.press(KEY.enter, 'esc back to chat');
     const f = m.frame();
     expect(f).toContain('Figma spec');
     expect(f).toContain('From Boss');
     expect(f).toContain('Boss assigned it');
     expect(f).toContain('[d] Done');
     expect(f.split('\n').every((l) => l.length <= 140)).toBe(true);
-    await m.type(KEY.esc);
-    await vi.waitFor(() => expect(m.frame()).toContain('Conversation'));
+    await m.press(KEY.esc, 'Conversation');
   });
 
   it('marks a task done from the panel and tells the team', async () => {
@@ -104,11 +102,9 @@ describe('narrower terminals', () => {
     const f = m.frame();
     expect(f).not.toContain('╭─ Team ');
     expect(f).toMatch(/tasks ▸ \d+ · ! \d+ · ○ \d+ · ✓ \d+/);
-    await m.type(KEY.tab);
-    await vi.waitFor(() => expect(m.frame()).toContain('esc back to chat'));
+    await m.press(KEY.tab, 'esc back to chat');
     expect(m.frame()).toContain('Tasks · 8');
-    await m.type(KEY.esc);
-    await vi.waitFor(() => expect(m.frame()).toContain('Conversation'));
+    await m.press(KEY.esc, 'Conversation');
   });
 
   it('is one column under 80 columns, with a summary line and a list then detail flow', async () => {
@@ -119,8 +115,7 @@ describe('narrower terminals', () => {
     await m.type(KEY.enter);
     await vi.waitFor(() => expect(m.frame()).toContain('Tasks · 5'));
     expect(m.frame()).not.toContain('From Boss'); // list only
-    await m.type(KEY.enter);
-    await vi.waitFor(() => expect(m.frame()).toContain('From Boss'));
+    await m.press(KEY.enter, 'From Boss');
     expect(m.frame()).not.toContain('Tasks · 5'); // detail only
     await m.type(KEY.esc);
     await vi.waitFor(() => expect(m.frame()).toContain('Tasks · 5'));

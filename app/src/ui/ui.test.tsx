@@ -80,6 +80,22 @@ describe('onboarding and chat', () => {
     await m.waitFor('your codex');
   });
 
+  it('keeps every key typed before the screen redraws (fast typing, slow machine)', async () => {
+    const cloud = new MemoryStore(Date.now, { unlimited: true });
+    const m = await mount(cloud, 'u1');
+    const burst = (...keys: string[]) => keys.forEach((k) => m.ui.stdin.write(k)); // no wait between keys
+    await m.waitFor('What should teammates call you?');
+    burst(...'Sonu', KEY.enter);
+    await m.waitFor('Join a team');
+    burst(KEY.down, KEY.enter);
+    await m.waitFor('Name your team');
+    burst(...'Acme', KEY.enter);
+    await m.waitFor('Ask your agent, or type / for commands');
+    expect(m.store.settings()).toMatchObject({ displayName: 'Sonu', teamName: 'Acme' });
+    burst(...'what is this project?', KEY.enter);
+    await m.waitFor('codex answer to: what is this project?');
+  });
+
   it('rejects a bad name and a bad code inline', async () => {
     const cloud = new MemoryStore(Date.now, { unlimited: true });
     const m = await mount(cloud, 'u1');
@@ -90,6 +106,7 @@ describe('onboarding and chat', () => {
     await m.type('\u0015'); // ctrl+u clears
     await m.type('Ann');
     await m.type(KEY.enter);
+    await m.waitFor('Join a team'); // the next screen must be there before its key
     await m.type(KEY.enter); // Join a team
     await m.waitFor('6-digit code');
     await m.type('12');

@@ -14,6 +14,7 @@ import { ConversationPanel, Panel, TasksPanel, TeamPanel } from './Panels.js';
 import { TaskView } from './TaskView.js';
 import { ThreadsView } from './ThreadsView.js';
 import { FILTERS, buildRows, counts, indexOfTask, taskRows, type TaskFilter } from './tasklist.js';
+import { useLiveState } from './useLive.js';
 import { GLYPHS, personColor, theme } from './theme.js';
 import { layoutMode, useTerminalSize } from './useTerminal.js';
 import { shortPath, useEngine } from './useEngine.js';
@@ -39,13 +40,13 @@ export function Chat({
   const [focus, setFocus] = useState<'composer' | 'tasks'>('composer');
   const [filter, setFilter] = useState<TaskFilter>('mine');
   const [showDone, setShowDone] = useState(false);
-  const [taskSelId, setTaskSelId] = useState('');
+  const [taskSelId, setTaskSelId, getTaskSelId] = useLiveState('');
   const [scroll, setScroll] = useState(0);
   const [convH, setConvH] = useState(10);
   const [composerEmpty, setComposerEmpty] = useState(true);
   // -1 means no option is chosen yet: Enter does nothing until the user picks one with an arrow key,
   // so an Enter meant for the message box can never approve a teammate's question.
-  const [sel, setSel] = useState(-1);
+  const [sel, setSel, getSel] = useLiveState(-1);
   const [restore, setRestore] = useState<{ text: string; n: number } | undefined>();
 
   // ── conversation lines
@@ -89,6 +90,7 @@ export function Chat({
   useInput(
     (_input, key) => {
       const n = topOptions.length;
+      const sel = getSel();
       if (key.leftArrow) setSel(sel < 0 ? n - 1 : (sel + n - 1) % n);
       else if (key.rightArrow) setSel(sel < 0 ? 0 : (sel + 1) % n);
       else if (key.return && sel >= 0) topOptions[Math.min(sel, n - 1)]!.run();
@@ -113,6 +115,7 @@ export function Chat({
   useInput(
     (input, key) => {
       if (key.escape || key.tab) return setFocus('composer');
+      const selTask = (rows[indexOfTask(rows, getTaskSelId())] as { task?: { id: string } } | undefined)?.task;
       const at = Math.max(0, list.findIndex((t) => t.id === selTask?.id));
       if (key.upArrow && list.length) setTaskSelId(list[(at + list.length - 1) % list.length]!.id);
       else if (key.downArrow && list.length) setTaskSelId(list[(at + 1) % list.length]!.id);

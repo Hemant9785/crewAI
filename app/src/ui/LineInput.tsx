@@ -1,6 +1,7 @@
 import { Box, Text, useInput } from 'ink';
 import { useState } from 'react';
 import { applyEdit } from './editing.js';
+import { useLive } from './useLive.js';
 import { GLYPHS, theme } from './theme.js';
 
 export interface LineInputProps {
@@ -14,12 +15,12 @@ export interface LineInputProps {
 }
 
 export function LineInput({ label, placeholder, initial = '', validate, onSubmit, onCancel, busy }: LineInputProps) {
-  const [value, setValue] = useState(initial);
-  const [cursor, setCursor] = useState(initial.length);
+  const [live, update] = useLive({ value: initial, cursor: initial.length });
   const [error, setError] = useState('');
 
   useInput((input, key) => {
     if (busy) return;
+    const { value, cursor } = live();
     if (key.return) {
       const v = value.trim();
       const problem = validate?.(v) ?? null;
@@ -33,11 +34,12 @@ export function LineInput({ label, placeholder, initial = '', validate, onSubmit
     }
     const r = applyEdit(value, cursor, input, key);
     if (r) {
-      setValue(r.value);
-      setCursor(r.cursor);
+      update({ value: r.value, cursor: r.cursor });
       setError('');
     }
   });
+
+  const { value, cursor } = live();
 
   const before = value.slice(0, cursor);
   const at = value.slice(cursor, cursor + 1) || ' ';

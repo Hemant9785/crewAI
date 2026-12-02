@@ -5,6 +5,7 @@ import { hhmm } from '../format.js';
 import type { Task, TaskStatus, Thread } from '../types.js';
 import { Header, StatusBar } from './chrome.js';
 import { applyEdit } from './editing.js';
+import { useLive, useLiveState } from './useLive.js';
 import { GLYPHS, theme } from './theme.js';
 import { FilterChips, GLYPH, Panel, TaskRows } from './Panels.js';
 import { FILTERS, buildRows, indexOfTask, taskRows, type TaskFilter } from './tasklist.js';
@@ -32,14 +33,14 @@ export function TaskView({
   initial?: { selId: string; filter: TaskFilter; showDone: boolean };
   onClose: () => void;
 }) {
-  const [filter, setFilter] = useState<TaskFilter>(initial?.filter ?? 'mine');
-  const [showDone, setShowDone] = useState(initial?.showDone ?? false);
-  const [selId, setSelId] = useState(initial?.selId ?? '');
-  const [pane, setPane] = useState<Pane>('list');
+  const [filter, setFilter, getFilter] = useLiveState<TaskFilter>(initial?.filter ?? 'mine');
+  const [showDone, setShowDone, getShowDone] = useLiveState(initial?.showDone ?? false);
+  const [selId, setSelId, getSelId] = useLiveState(initial?.selId ?? '');
+  const [pane, setPane, getPane] = useLiveState<Pane>('list');
   const [scroll, setScroll] = useState(0);
-  const [asking, setAsking] = useState(false);
-  const [askText, setAskText] = useState('');
-  const [askCursor, setAskCursor] = useState(0);
+  const [asking, setAsking, getAsking] = useLiveState(false);
+  const [ask, setAsk] = useLive({ text: '', cursor: 0 });
+  const { text: askText, cursor: askCursor } = ask();
   const [notice, setNotice] = useState('');
 
   const rows = buildRows(tasks, meUid, filter, showDone);
@@ -48,33 +49,40 @@ export function TaskView({
   const sel = (rows[selIdx] as { task?: Task } | undefined)?.task;
   useEffect(() => setScroll(0), [sel?.id]);
 
+  /** The list and selected task as of the latest keys, not the last redraw. */
+  const current = () => {
+    const rows = buildRows(tasks, meUid, getFilter(), getShowDone());
+    return { list: taskRows(rows), sel: (rows[indexOfTask(rows, getSelId())] as { task?: Task } | undefined)?.task };
+  };
+
   const act = (status: TaskStatus) => {
-    if (sel) void engine.setTaskStatus(sel.id, status);
+    const t = current().sel;
+    if (t) void engine.setTaskStatus(t.id, status);
   };
 
   const sendAsk = async () => {
-    if (!sel || !askText.trim()) return;
-    const msg = await engine.followUpOnTask(sel.num, askText.trim());
+    const text = ask().text.trim();
+    const sel = current().sel;
+    if (!sel || !text) return;
+    setAsk({ text: '', cursor: 0 });
+    const msg = await engine.followUpOnTask(sel.num, text);
     setNotice(msg);
     setAsking(false);
-    setAskText('');
-    setAskCursor(0);
   };
 
   useInput((input, key) => {
-    if (asking) {
+    const { list, sel } = current();
+    const pane = getPane();
+    const filter = getFilter();
+    if (getAsking()) {
       // The keyboard is a text box while a follow-up is being written.
       if (key.escape) {
         setAsking(false);
-        setAskText('');
-        setAskCursor(0);
+        setAsk({ text: '', cursor: 0 });
       } else if (key.return) void sendAsk();
       else {
-        const r = applyEdit(askText, askCursor, input, key);
-        if (r) {
-          setAskText(r.value);
-          setAskCursor(r.cursor);
-        }
+        const r = applyEdit(ask().text, ask().cursor, input, key);
+        if (r) setAsk({ text: r.value, cursor: r.cursor });
       }
       return;
     }
@@ -98,7 +106,7 @@ export function TaskView({
       else if (key.downArrow && list.length) setSelId(list[(at + 1) % list.length]!.id);
       else if ((key.rightArrow || key.return) && sel) setPane('detail');
       else if (input === 'm') setFilter(FILTERS[(FILTERS.indexOf(filter) + 1) % FILTERS.length]!);
-      else if (input === 'v') setShowDone(!showDone);
+      else if (input === 'v') setShowDone(!getShowDone());
     } else if (key.upArrow) setScroll((s) => Math.max(0, s - 1));
     else if (key.downArrow) setScroll((s) => s + 1);
     else if (key.pageUp) setScroll((s) => Math.max(0, s - 5));
