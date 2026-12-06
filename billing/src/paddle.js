@@ -41,8 +41,8 @@ export function signForTest(raw, secret, nowMs) {
 
 /**
  * @typedef {object} Paddle
- * @property {(i: { priceId: string, quantity: number, customData: Record<string, string> }) => Promise<string>} createCheckout
- *   A draft transaction; returns its checkout link (on the default payment link page of the website).
+ * @property {(i: { priceId: string, quantity: number, customData: Record<string, string> }) => Promise<{ url: string, transactionId: string }>} createCheckout
+ *   A draft transaction: its id (the website opens it with Paddle.js) and its checkout link (the default payment link page).
  * @property {(customerId: string, subscriptionIds: string[]) => Promise<string>} portalLink
  * @property {(subscriptionId: string, priceId: string, billing: 'prorated_immediately' | 'do_not_bill') => Promise<void>} changePlan
  */
@@ -71,8 +71,10 @@ export function paddleClient(cfg, fetchImpl = fetch) {
         collection_mode: 'automatic',
       });
       const url = data?.checkout?.url;
+      const transactionId = data?.id;
       if (typeof url !== 'string' || !url.startsWith('https://')) throw new ProviderError(502, 'no_checkout_url');
-      return url;
+      if (typeof transactionId !== 'string' || !/^txn_\w+$/.test(transactionId)) throw new ProviderError(502, 'no_transaction_id');
+      return { url, transactionId };
     },
     async portalLink(customerId, subscriptionIds) {
       const data = await call('POST', `/customers/${encodeURIComponent(customerId)}/portal-sessions`, { subscription_ids: subscriptionIds });

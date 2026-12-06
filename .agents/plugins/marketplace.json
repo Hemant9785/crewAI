@@ -1,0 +1,20 @@
+{
+  "name": "aimeet",
+  "interface": {
+    "displayName": "AiMeet"
+  },
+  "plugins": [
+    {
+      "name": "crewai",
+      "source": {
+        "source": "local",
+        "path": "./plugins/crewai"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

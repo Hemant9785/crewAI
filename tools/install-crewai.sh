@@ -1,7 +1,9 @@
 #!/bin/sh
 # Installs the crewai standalone binary on Linux. Windows uses install-crewai.ps1.
 #
-#   curl -fsSL https://raw.githubusercontent.com/Hemant9785/crewAI/main/tools/install-crewai.sh | sh
+#   curl -fsSL https://aimeet.dev/install.sh | sh
+#
+# (The same file is also served from https://raw.githubusercontent.com/Hemant9785/crewAI/main/tools/install-crewai.sh.)
 #
 # Optional environment variables:
 #   CREWAI_VERSION      release tag to install, for example crewai-v0.1.0 (default: newest crewai-v* release)
@@ -41,47 +43,16 @@ file="crewai-$os-$arch"
 
 tmp=$(mktemp -d 2>/dev/null || mktemp -d -t crewai)
 trap 'rm -rf "$tmp"' EXIT INT TERM
-lookup_err="$tmp/lookup.err"
-: > "$lookup_err"
 
+# aimeet.dev/download/... forwards to the release files on GitHub ($REPO); "latest" is the newest release.
 base="${CREWAI_BASE_URL:-}"
 if [ -z "$base" ]; then
-  tag="${CREWAI_VERSION:-}"
-  if [ -z "$tag" ]; then
-    say "Looking up the latest crewai release..."
-    # Newest crewai-v* release that is neither a draft nor a pre-release (same rule as install-crewai.ps1).
-    # The API may send the JSON on one line or pretty-printed, so split it into one field per line
-    # first. In each release, tag_name comes before draft and prerelease (in either order).
-    api_json=$(curl -fsSL -H "User-Agent: crewai-installer" "https://api.github.com/repos/$REPO/releases?per_page=30" 2>"$lookup_err") ||
-      api_json=""
-    tag=$(printf '%s' "$api_json" |
-      tr ',{}' '\n\n\n' |
-      awk '
-        function check() {
-          if (t != "" && d != "" && p != "") {
-            if (t ~ /^crewai-v/ && d == "false" && p == "false") { print t; exit }
-            t = ""
-          }
-        }
-        /"tag_name" *:/ { t = $0; sub(/.*"tag_name" *: *"/, "", t); sub(/".*/, "", t); d = ""; p = "" }
-        /"draft" *:/ { d = ($0 ~ /true/) ? "true" : "false"; check() }
-        /"prerelease" *:/ { p = ($0 ~ /true/) ? "true" : "false"; check() }
-      ') || true
-    if [ -z "$tag" ]; then
-      # The API limits anonymous requests per IP address (shared cloud addresses often hit it).
-      # The public release feed has no such limit; it lists releases newest first.
-      [ -n "$api_json" ] || say "GitHub API unavailable ($(head -c 200 "$lookup_err" 2>/dev/null | tr '\n' ' ')); using the release feed instead."
-      tag=$(curl -fsSL "https://github.com/$REPO/releases.atom" 2>>"$lookup_err" |
-        grep -o 'releases/tag/crewai-v[^"<]*' | head -n 1 | sed 's|releases/tag/||') || true
-    fi
-    [ -n "$tag" ] || fail "could not find a crewai release at https://github.com/$REPO/releases ($(head -c 200 "$lookup_err" 2>/dev/null | tr '\n' ' ')). Set CREWAI_VERSION=crewai-vX.Y.Z to skip the lookup."
-  fi
-  base="https://github.com/$REPO/releases/download/$tag"
+  base="https://aimeet.dev/download/${CREWAI_VERSION:-latest}"
 fi
 base="${base%/}"
 
 say "Downloading $file ..."
-curl -fsSL "$base/$file" -o "$tmp/$file" || fail "could not download $base/$file"
+curl -fsSL "$base/$file" -o "$tmp/$file" || fail "could not download $base/$file (releases: https://github.com/$REPO/releases)"
 curl -fsSL "$base/SHA256SUMS" -o "$tmp/SHA256SUMS" || fail "could not download $base/SHA256SUMS"
 
 expected=$(grep -E " \*?$file\$" "$tmp/SHA256SUMS" | head -n 1 | cut -d ' ' -f 1)

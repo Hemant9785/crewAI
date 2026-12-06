@@ -1,0 +1,9 @@
+# Never upload secrets or local files with a deployment (settings live in the Vercel project).
+.env
+.env.*
+!.env.example
+service-account*.json
+*-firebase-adminsdk-*.json
+node_modules
+.vercel
+*.log

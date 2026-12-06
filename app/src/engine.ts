@@ -214,7 +214,12 @@ export class Engine {
           await this.agents.command(p.name);
           return {};
         case 'plan':
-          this.c.sys((await runPlan(this.c.view(), team.name, p.req)).text);
+          {
+            const r = await runPlan(this.c.view(), team.name, p.req);
+            this.c.sys(r.text);
+            // The person typed /plan upgrade or /plan manage: open the page they asked for.
+            if (r.url && (p.req.sub === 'upgrade' || p.req.sub === 'manage') && this.d.openLink?.(r.url)) this.c.sys('Opened it in your browser.');
+          }
           return {};
       }
     } catch (e) {

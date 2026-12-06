@@ -2,5 +2,8 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "functions": {
     "api/**/*.js": { "maxDuration": 20 }
-  }
+  },
+  "rewrites": [
+    { "source": "/api/auth/:route*", "destination": "/api/auth?route=:route*" }
+  ]
 }

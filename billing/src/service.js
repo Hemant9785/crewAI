@@ -64,7 +64,10 @@ export class HttpError extends Error {
 
 /**
  * @typedef {object} Store
- * @property {(teamId: string) => Promise<{ open: boolean, memberCount: number } | null>} team
+ * @property {(teamId: string) => Promise<{ open: boolean, memberCount: number, name?: string } | null>} team
+ * @property {(uid: string) => Promise<string[]>} myTeams  ids of the teams this person is in (newest first, at most 50)
+ * @property {(teamId: string, month: string) => Promise<number>} usage  teammate questions asked in a month ("2026-12")
+ * @property {(uid: string) => Promise<number>} ownedCount  open teams this person owns
  * @property {(teamId: string, uid: string) => Promise<{ role: string } | null>} member
  * @property {(teamId: string) => Promise<Billing | null>} billing
  * @property {(uid: string) => Promise<Account | null>} account
@@ -88,6 +91,9 @@ const STATUSES = ['active', 'trialing', 'past_due', 'paused', 'canceled'];
 const ID = /^[A-Za-z0-9_-]{1,128}$/;
 const THROTTLE_MS = 3000;
 const NAME = { starter: 'Starter', pro: 'Pro', enterprise: 'Enterprise' };
+/** The Free plan's limits per team (the same numbers are in the app and firestore.rules). */
+/** The Free plan. The same numbers are in the app (FREE_PLAN), firestore.rules and the website; a test checks. */
+export const FREE = { members: 3, questions: 50 };
 
 /** @param {{ plan: string, status: string } | null | undefined} b */
 export const isPaid = (b) => !!b && b.plan !== 'free' && ACTIVE.includes(b.status);
@@ -225,25 +231,60 @@ export function createService(d) {
   const summary = (a) => `${NAME[a.plan]} plan (${a.teams.length} of ${a.teamsLimit} team${a.teamsLimit === 1 ? '' : 's'} used)`;
 
   return {
-    /** POST /api/billing/checkout { teamId, plan } → { url }. Starts a plan for the caller, covering this team. */
+    /**
+     * POST /api/billing/checkout { plan, teamId? } → { url, transactionId }. Starts a plan for the caller. With a team
+     * (they must manage it) the plan covers it at once; without one, they add teams later with /plan add.
+     */
     async checkout(/** @type {Request} */ req) {
       const uid = await caller(req);
       const b = await body(req);
-      const teamId = teamIdOf(b.teamId);
+      const teamId = b.teamId === undefined || b.teamId === '' ? '' : teamIdOf(b.teamId);
       if (!PLANS.includes(/** @type {any} */ (b.plan))) throw new HttpError(400, 'bad-plan', `Choose a plan: ${PLANS.join(' or ')}.`);
       const plan = /** @type {import('./config.js').PaidPlan} */ (b.plan);
       await slowDown(uid);
-      const team = await managerOf(uid, teamId);
-      fits(team, PLAN_LIMITS[plan].members);
-      const [account, current] = await Promise.all([d.store.account(uid), d.store.billing(teamId)]);
+      const team = teamId ? await managerOf(uid, teamId) : null;
+      if (team) fits(team, PLAN_LIMITS[plan].members);
+      const [account, current] = await Promise.all([d.store.account(uid), teamId ? d.store.billing(teamId) : Promise.resolve(null)]);
       if (account && isPaid(account)) {
-        throw new HttpError(409, 'already-subscribed', `You already have the ${summary(account)}. Put this team on it with /plan add, or switch plans with /plan change.`);
+        throw new HttpError(409, 'already-subscribed', `You already have the ${summary(account)}. Put a team on it with /plan add, or switch plans with /plan change.`);
       }
       if (isPaid(current)) throw new HttpError(409, 'already-paid', 'This team is already on a paid plan.');
       const priceId = priceFor(d.cfg, plan, !!account?.hadTrial);
       if (!priceId) throw new HttpError(503, 'not-configured', 'That plan is not on sale yet.');
-      const url = await d.paddle.createCheckout({ priceId, quantity: 1, customData: { uid, teamId, plan } });
-      return { url, message: account?.hadTrial ? 'Checkout link ready.' : 'Checkout link ready. The first month is free.' };
+      const { url, transactionId } = await d.paddle.createCheckout({ priceId, quantity: 1, customData: { uid, teamId, plan } });
+      return { url, transactionId, message: account?.hadTrial ? 'Checkout link ready.' : 'Checkout link ready. The first month is free.' };
+    },
+
+    /**
+     * POST /api/billing/account → the caller's plan and the teams they are in, for the website's account page.
+     * Team names are shown only to members of those teams (the list comes from the caller's own memberships).
+     */
+    async account(/** @type {Request} */ req) {
+      const uid = await caller(req);
+      await body(req);
+      const d0 = new Date(now());
+      const month = `${d0.getUTCFullYear()}-${d0.getUTCMonth() + 1}`;
+      const [a, ids, owned] = await Promise.all([d.store.account(uid), d.store.myTeams(uid), d.store.ownedCount(uid)]);
+      const teams = (await Promise.all(ids.slice(0, 50).map(async (id) => {
+        const [t, m, bill] = await Promise.all([d.store.team(id), d.store.member(id, uid), d.store.billing(id)]);
+        if (!t || !m || !t.open) return null;
+        const paid = isPaid(bill);
+        return {
+          id, name: String(t.name ?? '').slice(0, 80), role: m.role === 'manager' ? 'manager' : 'member', members: t.memberCount,
+          plan: paid ? String(bill?.plan) : 'free', onMyPlan: !!a && a.teams.includes(id),
+          seats: paid ? Number(bill?.seats ?? 0) : FREE.members,
+          questions: await d.store.usage(id, month), questionLimit: paid ? 0 : FREE.questions,
+        };
+      }))).filter((t) => t !== null);
+      const plan = a
+        ? {
+            plan: a.plan, name: NAME[a.plan], status: a.status, paid: isPaid(a), teamsLimit: a.teamsLimit, teamsUsed: a.teams.length,
+            membersPerTeam: a.membersPerTeam, currentPeriodEnd: a.currentPeriodEnd, cancelAtPeriodEnd: a.cancelAtPeriodEnd,
+            trialEnd: a.trialEnd, manageable: a.provider === 'paddle' && !!a.customerId,
+          }
+        : null;
+      const ownedLimit = a && isPaid(a) ? a.teamsLimit : 1;
+      return { plan, teams, hadTrial: !!a?.hadTrial, owned: { teams: owned, limit: ownedLimit }, month };
     },
 
     /** POST /api/billing/add { teamId } → puts another team the caller manages on their plan. */

@@ -107,6 +107,25 @@ describe('crewai updater', () => {
     expect(updated.status).toBe('updated');
     expect(readFileSync(execPath)).toEqual(downloaded);
   });
+
+  it('downloads the release files through aimeet.dev unless a mirror is set', async () => {
+    const execPath = join(tempDir(), 'crewai');
+    writeFileSync(execPath, 'working old binary');
+    const downloaded = Buffer.from('new binary');
+    const urls: string[] = [];
+    const fetcher: Fetcher = async (url) => {
+      urls.push(url);
+      return url.endsWith('SHA256SUMS') ? response(checksums('crewai-linux-x64', downloaded)) : response(downloaded);
+    };
+    const result = await runUpdate({
+      current: '0.3.1', execPath, env: { CREWAI_VERSION: 'crewai-v0.3.2' }, fetcher, platform: 'linux', arch: 'x64', verify: async () => '0.3.2',
+    });
+    expect(result.status).toBe('updated');
+    expect(urls).toEqual([
+      'https://aimeet.dev/download/crewai-v0.3.2/SHA256SUMS',
+      'https://aimeet.dev/download/crewai-v0.3.2/crewai-linux-x64',
+    ]);
+  });
 });
 
 describe('crewai updater on a poor connection', () => {
@@ -158,7 +177,7 @@ describe('crewai updater on a poor connection', () => {
     expect(r.tries).toBe(4);
     expect(r.result.message).toContain('after 4 tries');
     expect(r.result.message).toContain('UND_ERR_SOCKET');
-    expect(r.result.message).toContain('install-crewai.ps1');
+    expect(r.result.message).toContain('irm https://aimeet.dev/install.ps1 | iex');
     expect(r.installed).toBe('working old binary');
   });
 

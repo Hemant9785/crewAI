@@ -1,4 +1,4 @@
-import { LIMITS, type Member } from './types.js';
+import { LIMITS, PLAN_LIMITS, type Member } from './types.js';
 
 export interface CommandInfo {
   name: string;
@@ -195,7 +195,7 @@ export function parsePlanWords(words: string[]): PlanRequest | { error: string }
   if (sub === 'upgrade' || sub === 'buy' || sub === 'start') {
     if (rest.length === 0) return { sub: 'upgrade' };
     const plan = rest.length === 1 ? paidPlan(rest[0]) : null;
-    return plan ? { sub: 'upgrade', plan } : { error: `"${rest.join(' ')}" is not a plan. Plans are starter (1 team) and pro (5 teams). ${PLAN_USAGE}` };
+    return plan ? { sub: 'upgrade', plan } : { error: `"${rest.join(' ')}" is not a plan. Plans are starter (${PLAN_LIMITS.starter.teams} team) and pro (${PLAN_LIMITS.pro.teams} teams). ${PLAN_USAGE}` };
   }
   return { error: PLAN_USAGE };
 }

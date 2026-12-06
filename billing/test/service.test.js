@@ -34,7 +34,13 @@ function world() {
   let throttled = false;
   /** @type {import('../src/service.js').Store} */
   const store = {
-    team: async (id) => teams.get(id) ?? null,
+    team: async (id) => {
+      const t = teams.get(id);
+      return t ? { ...t, name: `Team ${id}` } : null;
+    },
+    myTeams: async (uid) => [...members.keys()].filter((k) => k.endsWith(`/${uid}`)).map((k) => k.split('/')[0] ?? ''),
+    usage: async (teamId, month) => (teamId === 'team1' && month === '2026-12' ? 7 : 0),
+    ownedCount: async (uid) => (uid === 'boss' ? 4 : 0),
     member: async (t, u) => (members.has(`${t}/${u}`) ? { role: members.get(`${t}/${u}`) ?? '' } : null),
     billing: async (id) => billing.get(id) ?? null,
     account: async (uid) => accounts.get(uid) ?? null,
@@ -55,7 +61,7 @@ function world() {
   };
   /** @type {import('../src/paddle.js').Paddle} */
   const paddle = {
-    createCheckout: async (i) => (calls.push(['checkout', i]), 'https://aimeet.example/pay?_ptxn=txn_1'),
+    createCheckout: async (i) => (calls.push(['checkout', i]), { url: 'https://aimeet.example/pay?_ptxn=txn_1', transactionId: 'txn_1' }),
     portalLink: async (c, s) => (calls.push(['portal', c, s]), 'https://customer-portal.paddle.com/x'),
     changePlan: async (s, p, m) => void calls.push(['change', s, p, m]),
   };
@@ -107,6 +113,7 @@ describe('checkout', () => {
     const w = world();
     const res = await w.svc.checkout(req({ teamId: 'team1', plan: 'pro' }));
     expect(res.url).toBe('https://aimeet.example/pay?_ptxn=txn_1');
+    expect(res.transactionId).toBe('txn_1');
     expect(res.message).toContain('first month is free');
     expect(w.calls[0]).toEqual(['checkout', { priceId: 'pri_p_trial', quantity: 1, customData: { uid: 'boss', teamId: 'team1', plan: 'pro' } }]);
   });
@@ -144,6 +151,32 @@ describe('checkout', () => {
     expect(await status(w.svc.checkout(req({ teamId: 'team3', plan: 'starter' }, ANN)))).toBe(200);
     await w.svc.add(req({ teamId: 'team3' }));
     expect(await status(w.svc.checkout(req({ teamId: 'team3', plan: 'starter' }, ANN)))).toBe(409);
+  });
+
+  it('sells a plan from the website without a team; the person adds teams later', async () => {
+    const w = world();
+    const res = await w.svc.checkout(req({ plan: 'starter' }, ANN));
+    expect(res.transactionId).toBe('txn_1');
+    expect(w.calls[0]).toEqual(['checkout', { priceId: 'pri_s_trial', quantity: 1, customData: { uid: 'ann', teamId: '', plan: 'starter' } }]);
+    expect(await status(w.svc.checkout(req({ plan: 'starter', teamId: 7 }, ANN)))).toBe(400);
+  });
+});
+
+describe('account page', () => {
+  it('shows the caller their own plan and only the open teams they are in', async () => {
+    const w = await proWorld();
+    const boss = await w.svc.account(req({}));
+    expect(boss.plan).toMatchObject({ plan: 'pro', name: 'Pro', status: 'trialing', paid: true, teamsUsed: 1, teamsLimit: 5, manageable: true });
+    expect(boss.teams.map((t) => t.id).sort()).toEqual(['big', 'team1', 'team2', 'team3']); // closed1 is left out
+    expect(boss.teams.find((t) => t.id === 'team1')).toMatchObject({ name: 'Team team1', role: 'manager', plan: 'pro', onMyPlan: true, questions: 7, questionLimit: 0 });
+    expect(boss.teams.find((t) => t.id === 'team2')).toMatchObject({ plan: 'free', seats: 3, questions: 0, questionLimit: 50 });
+    expect(boss).toMatchObject({ owned: { teams: 4, limit: 5 }, month: '2026-12' });
+    const ann = await w.svc.account(req({}, ANN));
+    expect(ann.plan).toBeNull();
+    expect(ann.owned).toEqual({ teams: 0, limit: 1 });
+    expect(ann.teams.find((t) => t.id === 'team1')).toMatchObject({ role: 'member', onMyPlan: false });
+    expect(JSON.stringify(ann)).not.toContain('ctm_1');
+    expect(await status(w.svc.account(req({}, 'z'.repeat(30))))).toBe(401);
   });
 });
 

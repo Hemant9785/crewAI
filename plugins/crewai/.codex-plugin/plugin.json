@@ -1,0 +1,41 @@
+{
+  "name": "crewai",
+  "version": "0.8.0",
+  "description": "Drive your AiMeet team from Codex: check your inbox, approve questions, assign tasks, ask a teammate's agent about their repository and catch up on what is new, through the crewai program on this computer.",
+  "author": {
+    "name": "AiMeet",
+    "url": "https://aimeet.dev"
+  },
+  "homepage": "https://aimeet.dev/guides/use-from-your-agent",
+  "repository": "https://github.com/Hemant9785/crewAI",
+  "license": "Proprietary",
+  "keywords": [
+    "team",
+    "chat",
+    "tasks",
+    "code review",
+    "crewai",
+    "aimeet"
+  ],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "AiMeet (crewai)",
+    "shortDescription": "Team chat for coding agents",
+    "longDescription": "Ask a teammate's coding agent about their repository, approve their questions, assign and update tasks, and see what is new on your team, from inside Codex. Needs the crewai program (https://aimeet.dev/download). Repository files never leave the laptop they are on; only bounded answers are shared.",
+    "developerName": "AiMeet",
+    "category": "Productivity",
+    "capabilities": [
+      "Interactive",
+      "Read",
+      "Write"
+    ],
+    "websiteURL": "https://aimeet.dev",
+    "privacyPolicyURL": "https://aimeet.dev/privacy",
+    "termsOfServiceURL": "https://aimeet.dev/terms",
+    "defaultPrompt": [
+      "Check my crewai inbox",
+      "What's new on my team?"
+    ],
+    "brandColor": "#8B5CF6"
+  }
+}

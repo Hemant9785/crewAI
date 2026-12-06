@@ -107,7 +107,7 @@ describe('/plan in the chat window', () => {
     expect(w.cloud.billingCalls.at(-1)).toMatchObject({ uid: 'u-Boss', action: { kind: 'upgrade', plan: 'pro' } });
     expect(last(w.boss.engine)).toContain('Pro (5 teams, up to 10 members each');
     expect(last(w.boss.engine)).toContain('https://pay.example.test/checkout?');
-    expect(last(w.boss.engine)).toContain('The first month is free');
+    expect(last(w.boss.engine)).toContain('the first month is free');
     await w.boss.engine.submit('/plan upgrade');
     expect(w.cloud.billingCalls.at(-1)!.action).toEqual({ kind: 'upgrade', plan: 'starter' });
   });

@@ -60,8 +60,18 @@ extracted runtime files but keeps your identity, settings and chat history in `~
 
 The same team can be driven from a coding agent in plain language ("check my inbox", "approve Priya's question",
 "create a team called Apollo, I'm the manager", "mark T-4 done"). The agent runs `crewai <command> --json`;
-`crewai --skill` prints the skill that teaches it how. To try it by hand, save that skill as
-`~/.claude/skills/crewai/SKILL.md` (Claude Code) or in your Codex skills folder. An installer command is not built yet.
+`crewai integration install` installs the skill that teaches it how, for Codex (`~/.agents/skills/crewai`) and
+Claude Code (`~/.claude/skills/crewai`); add `--codex` or `--claude` for one of them, `integration status` to check
+and `integration uninstall` to remove it. It never overwrites a different skill in that folder. `crewai --skill`
+prints the same text.
+
+Codex can also install it as a plugin from this repository's marketplace (`.agents/plugins/marketplace.json`,
+plugin in `plugins/crewai`, kept in sync by `npm run skill:embed`):
+
+```
+codex plugin marketplace add Hemant9785/crewAI
+codex plugin add crewai@aimeet
+```
 
 | Command | What it does |
 |---|---|

@@ -4,6 +4,7 @@ import {
 } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
+import type { SavedSession } from './login.js';
 import type { AgentPref } from './types.js';
 
 /** A team this device switched away from while staying a member. */
@@ -28,6 +29,8 @@ export interface Settings {
   threadsSeen: Record<string, number>;
   /** Per team: server time up to which `crewai feed` (used by coding agents) has reported. Separate from the chat. */
   cliSeenAt: Record<string, number>;
+  /** The account (Firebase uid) the team settings above belong to. Signing in as someone else starts fresh. */
+  accountUid: string;
 }
 
 /** Something done through the `crewai` command (usually by a coding agent), shown in that folder's chat. */
@@ -96,7 +99,7 @@ export interface SessionSummary {
 
 const MAX_PAST_TEAMS = 8;
 
-const DEFAULTS: Settings = { displayName: '', teamId: '', teamName: '', agent: 'auto', pastTeams: [], allowUntil: {}, answersSeenAt: {}, threadsSeen: {}, cliSeenAt: {} };
+const DEFAULTS: Settings = { displayName: '', teamId: '', teamName: '', agent: 'auto', pastTeams: [], allowUntil: {}, answersSeenAt: {}, threadsSeen: {}, cliSeenAt: {}, accountUid: '' };
 const MAX_JOURNAL = 500;
 const MAX_APPROVALS = 50;
 /** Agent sessions behind conversations are resumed for a day, then forgotten. */
@@ -356,7 +359,39 @@ export class LocalStore {
     }
   }
 
-  /** Stable device account for the backend. The password never leaves this machine except to sign in. */
+  /** The saved browser sign-in (crewai login), or null when signed out. */
+  savedSignIn(): SavedSession | null {
+    const s = readJson<SavedSession>(join(this.dir, 'session.json'));
+    return s && typeof s.session === 'string' && /^cs_[A-Za-z0-9_-]{43}$/.test(s.session) && typeof s.uid === 'string'
+      ? { session: s.session, uid: s.uid, email: String(s.email ?? ''), name: String(s.name ?? ''), savedAt: Number(s.savedAt ?? 0) }
+      : null;
+  }
+  /** Readable only by this user. It lets crewai sign in as this person until `crewai logout`. */
+  saveSignIn(s: SavedSession): void {
+    writeJson(join(this.dir, 'session.json'), s, 0o600);
+  }
+  clearSignIn(): void {
+    rmSync(join(this.dir, 'session.json'), { force: true });
+  }
+
+  /**
+   * Called after every sign-in. Team settings belong to one account: when a different account signs in (or the
+   * first time after the hidden per-laptop accounts of older versions), they start fresh. Returns true when reset.
+   */
+  useAccount(uid: string): boolean {
+    let reset = false;
+    this.updateSettings((s) => {
+      if (s.accountUid === uid) return {};
+      reset = !!(s.teamId || s.pastTeams.length);
+      return { accountUid: uid, teamId: '', teamName: '', pastTeams: [], allowUntil: {}, answersSeenAt: {}, threadsSeen: {}, cliSeenAt: {} };
+    });
+    return reset;
+  }
+
+  /**
+   * A per-laptop account with generated credentials. Used only with the local emulators (development and tests);
+   * real sign-in is `crewai login` (browser, Google or GitHub).
+   */
   identity(): Identity {
     const path = join(this.dir, 'identity.json');
     const existing = readJson<Identity>(path);

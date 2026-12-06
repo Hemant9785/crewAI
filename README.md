@@ -10,7 +10,7 @@ away from their desk. Their code never leaves their laptop.
 [![Latest release](https://img.shields.io/github/v/release/Hemant9785/crewAI?label=release)](https://github.com/Hemant9785/crewAI/releases)
 ![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux-informational)
 
-[Website](https://team-chat-for-agents.vercel.app) · [Docs](https://team-chat-for-agents.vercel.app/docs) · [Releases](https://github.com/Hemant9785/crewAI/releases) · [Report a bug](https://github.com/Hemant9785/crewAI/issues)
+[Website](https://aimeet.dev) · [Docs](https://aimeet.dev/docs) · [Releases](https://github.com/Hemant9785/crewAI/releases) · [Report a bug](https://github.com/Hemant9785/crewAI/issues)
 
 </div>
 
@@ -45,24 +45,28 @@ backend's agent   It returns 200 with { "orders": [], "nextCursor": null }. See 
 2. Run the one-line installer for your system (below).
 3. Open a terminal in a project folder and type `crewai`.
 
-The first run asks for your name, then **Join a team** (enter the 6-digit code from a manager) or
-**Create a team**. To look around alone first, run `crewai --demo` for simulated teammates.
+The first run signs you in: crewai shows a link to aimeet.dev and opens it in your browser when you press
+Enter. Sign in with Google or GitHub and crewai continues by itself (over SSH, run `crewai login --no-browser`
+and type the code the page shows). Then it asks for your name, then **Join a team** (enter the 6-digit code from
+a manager) or **Create a team**. `crewai logout` signs you out on that computer. Plans and billing use the same
+account on [aimeet.dev/account](https://aimeet.dev/account). To look around alone first, run `crewai --demo` for
+simulated teammates (no account needed).
 
 ## Install
 
 **Windows (PowerShell)**
 
 ```powershell
-powershell -c "irm https://raw.githubusercontent.com/Hemant9785/crewAI/main/tools/install-crewai.ps1 | iex"
+powershell -c "irm https://aimeet.dev/install.ps1 | iex"
 ```
 
 **Linux**
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Hemant9785/crewAI/main/tools/install-crewai.sh | sh
+curl -fsSL https://aimeet.dev/install.sh | sh
 ```
 
-The installer finds the newest release, downloads the right file for your system, checks its SHA-256
+The installer downloads the right file for your system from the newest release (aimeet.dev forwards it to GitHub Releases), checks its SHA-256
 checksum (and installs nothing if it does not match), puts `crewai` on your PATH and prints the version.
 It needs no admin rights: it installs to `%LOCALAPPDATA%\Programs\crewai` on Windows and
 `~/.local/bin` on Linux. Open a new terminal afterwards. To pin a version, set

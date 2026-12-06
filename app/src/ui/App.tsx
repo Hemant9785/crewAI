@@ -20,6 +20,8 @@ export interface AppProps {
   holder?: { engine?: Engine };
   /** Force the resume screen even for a brand-new folder (tests). */
   engineOptions?: { tickMs?: number; heartbeatMs?: number };
+  /** Opens pages the person asked for (/plan upgrade, /plan manage). Only the real program passes it. */
+  openLink?: (url: string) => boolean;
 }
 
 type Phase = 'loading' | 'offline' | 'onboarding' | 'resume' | 'chat';
@@ -27,7 +29,7 @@ type Phase = 'loading' | 'offline' | 'onboarding' | 'resume' | 'chat';
 const RETRY_MS = 5000;
 const closedNotice = (team: string) => `${team} is no longer active. Its owner closed it.`;
 
-export function App({ backend, store, runner, folder, holder, engineOptions }: AppProps) {
+export function App({ backend, store, runner, folder, holder, engineOptions, openLink }: AppProps) {
   const { exit } = useApp();
   const [phase, setPhase] = useState<Phase>('loading');
   const [engine, setEngine] = useState<Engine | null>(null);
@@ -40,7 +42,7 @@ export function App({ backend, store, runner, folder, holder, engineOptions }: A
   const [notice, setNotice] = useState('');
 
   async function begin(team: Team) {
-    const e = new Engine({ backend, store, runner, folder, ...engineOptions });
+    const e = new Engine({ backend, store, runner, folder, openLink, ...engineOptions });
     if (holder) holder.engine = e;
     await e.start(team);
     setEngine(e);

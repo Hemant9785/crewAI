@@ -133,10 +133,8 @@ async function download(
   }
 }
 
-const installCommand = (platform: string): string => {
-  const raw = `https://raw.githubusercontent.com/${REPO}/main/tools/install-crewai`;
-  return platform === 'win32' ? `powershell -c "irm ${raw}.ps1 | iex"` : `curl -fsSL ${raw}.sh | sh`;
-};
+const installCommand = (platform: string): string =>
+  platform === 'win32' ? 'powershell -c "irm https://aimeet.dev/install.ps1 | iex"' : 'curl -fsSL https://aimeet.dev/install.sh | sh';
 
 /** True when this process is the installed program, not node running the source. */
 export const isStandalone = (execPath: string): boolean => /^crewai(-.*)?(\.exe)?$/i.test(basename(execPath));
@@ -199,7 +197,8 @@ export async function runUpdate(o: UpdateOptions): Promise<UpdateResult> {
   }
   if (o.dryRun) return { status: 'available', from, to, message: `crewai ${to} is available (you have ${from}). Run crewai --update to install it.` };
 
-  const base = (env.CREWAI_BASE_URL ?? `https://github.com/${REPO}/releases/download/${tag}`).replace(/\/+$/, '');
+  // aimeet.dev/download/<tag>/<file> forwards to the release file on GitHub.
+  const base = (env.CREWAI_BASE_URL ?? `https://aimeet.dev/download/${tag}`).replace(/\/+$/, '');
   const staged = `${execPath}.new`;
   const old = `${execPath}.old`;
   try {

@@ -8,7 +8,7 @@ import { CONVERSATION_MS, conversationOf, LIMITS, type Member, type ReadRequest,
 export type OpsCode =
   | 'no-team' | 'not-configured' | 'not-a-manager' | 'unknown-member' | 'ambiguous-member' | 'invalid-code'
   | 'expired' | 'team-closed' | 'permission-denied' | 'offline' | 'needs-confirmation' | 'needs-name' | 'gone'
-  | 'no-agent' | 'wrong-folder' | 'invalid' | 'not-found' | 'conflict' | 'usage' | 'limit';
+  | 'no-agent' | 'wrong-folder' | 'invalid' | 'not-found' | 'conflict' | 'usage' | 'limit' | 'not-signed-in';
 
 export class OpsError extends Error {
   constructor(public readonly code: OpsCode, message: string) {

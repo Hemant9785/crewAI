@@ -4,6 +4,7 @@ import {
   connectAuthEmulator,
   createUserWithEmailAndPassword,
   getAuth,
+  signInWithCustomToken,
   signInWithEmailAndPassword,
   type Auth,
 } from 'firebase/auth';
@@ -40,7 +41,10 @@ import { parsePrUrl } from './pr.js';
 import { ownedTeamsMessage, questionsUsedMessage, seatsFullMessage } from './plans.js';
 import { THREAD_LIMITS, type Thread, type ThreadKind, type ThreadMessage, type ThreadStatus, type Verdict } from './types.js';
 import type { Identity } from './config.js';
-import type { FirebaseSettings } from './firebaseConfig.js';
+import { DEFAULT_SITE_URL, type FirebaseSettings } from './firebaseConfig.js';
+
+/** How to sign in: a custom token from `crewai login`, or (emulators only) a per-laptop email and password. */
+export type SignInWith = { customToken: string } | Identity;
 import {
   conversationOf,
   INVITE_TTL_MS,
@@ -205,14 +209,19 @@ export class FirebaseBackend implements Backend {
     /** The billing service (https), or '' when this build has none. */
     private billingUrl = '',
     private fetchImpl: typeof fetch = fetch,
+    /** The website, where people sign in and pay. */
+    private siteUrl = DEFAULT_SITE_URL,
   ) {}
 
   serverNow(): number {
     return Date.now() + this.clockOffset;
   }
 
-  /** Signs in with the stable device account, creating it on first run. */
-  static async connect(cfg: FirebaseSettings, identity: Identity, appName = `crewai-${Date.now()}-${Math.random()}`): Promise<FirebaseBackend> {
+  /**
+   * Signs in: with a custom token from the browser sign-in (`crewai login`), or, against the local emulators only,
+   * with a per-laptop email and password account (created on first use).
+   */
+  static async connect(cfg: FirebaseSettings, signIn: SignInWith, appName = `crewai-${Date.now()}-${Math.random()}`): Promise<FirebaseBackend> {
     const app = initializeApp(
       { apiKey: cfg.apiKey, authDomain: cfg.authDomain, projectId: cfg.projectId, appId: cfg.appId },
       appName,
@@ -225,19 +234,31 @@ export class FirebaseBackend implements Backend {
       connectAuthEmulator(auth, `http://${cfg.emulator.auth}`, { disableWarnings: true });
     }
     try {
-      let uid: string;
-      try {
-        uid = (await signInWithEmailAndPassword(auth, identity.email, identity.password)).user.uid;
-      } catch (e) {
-        const code = String((e as { code?: string }).code ?? '');
-        if (!/user-not-found|invalid-credential|invalid-login-credentials/.test(code)) throw e;
+      let uid = '';
+      if ('customToken' in signIn) {
         try {
-          uid = (await createUserWithEmailAndPassword(auth, identity.email, identity.password)).user.uid;
-        } catch (e2) {
-          if (String((e2 as { code?: string }).code ?? '').includes('email-already-in-use')) {
-            throw new BackendError('permission-denied', "This device's saved sign-in no longer works.");
+          uid = (await signInWithCustomToken(auth, signIn.customToken)).user.uid;
+        } catch (e) {
+          const code = String((e as { code?: string }).code ?? '');
+          if (/network/.test(code)) throw new BackendError('unavailable', "Can't reach the team service. Check your connection.");
+          throw new BackendError('permission-denied', 'Signing in did not work. Run crewai login again.');
+        }
+      } else {
+        if (!cfg.emulator) throw new BackendError('permission-denied', 'Sign in with crewai login.');
+        const identity = signIn;
+        try {
+          uid = (await signInWithEmailAndPassword(auth, identity.email, identity.password)).user.uid;
+        } catch (e) {
+          const code = String((e as { code?: string }).code ?? '');
+          if (!/user-not-found|invalid-credential|invalid-login-credentials/.test(code)) throw e;
+          try {
+            uid = (await createUserWithEmailAndPassword(auth, identity.email, identity.password)).user.uid;
+          } catch (e2) {
+            if (String((e2 as { code?: string }).code ?? '').includes('email-already-in-use')) {
+              throw new BackendError('permission-denied', "This device's saved sign-in no longer works.");
+            }
+            throw e2;
           }
-          throw e2;
         }
       }
       // The ID token was just issued by the server; its issue time tells how far this laptop's
@@ -249,7 +270,7 @@ export class FirebaseBackend implements Backend {
       } catch {
         /* keep the local clock */
       }
-      return new FirebaseBackend(app, db, uid, offset, auth, cfg.billingUrl ?? '', cfg.fetch ?? fetch);
+      return new FirebaseBackend(app, db, uid, offset, auth, cfg.billingUrl ?? '', cfg.fetch ?? fetch, cfg.siteUrl ?? DEFAULT_SITE_URL);
     } catch (e) {
       await terminate(db).catch(() => {});
       await deleteApp(app).catch(() => {});
@@ -808,10 +829,15 @@ export class FirebaseBackend implements Backend {
   }
 
   async billing(teamId: string, action: BillingAction): Promise<{ url?: string; message: string }> {
+    if (action.kind === 'upgrade') {
+      // Paying happens on the website, signed in with the same account; it checks the team and the plan there.
+      const q = new URLSearchParams({ plan: action.plan, team: teamId });
+      return { url: `${this.siteUrl}/checkout?${q}`, message: 'Checkout page ready.' };
+    }
     if (!this.billingUrl) throw new BackendError('unavailable', 'Paid plans are not available in this build of crewai yet.');
     const token = await this.auth?.currentUser?.getIdToken().catch(() => null);
     if (!token) throw new BackendError('permission-denied', 'Your sign-in expired. Restart crewai and try again.');
-    const body = action.kind === 'upgrade' || action.kind === 'change' ? { teamId, plan: action.plan } : { teamId };
+    const body = action.kind === 'change' ? { teamId, plan: action.plan } : { teamId };
     let res: Response;
     try {
       res = await this.fetchImpl(`${this.billingUrl}/api/billing/${BILLING_PATH[action.kind]}`, {

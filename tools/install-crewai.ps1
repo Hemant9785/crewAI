@@ -1,6 +1,8 @@
 # Installs the crewai standalone binary on Windows.
 #
-#   powershell -c "irm https://raw.githubusercontent.com/Hemant9785/crewAI/main/tools/install-crewai.ps1 | iex"
+#   powershell -c "irm https://aimeet.dev/install.ps1 | iex"
+#
+# (The same file is also served from https://raw.githubusercontent.com/Hemant9785/crewAI/main/tools/install-crewai.ps1.)
 #
 # Optional environment variables (set before running):
 #   CREWAI_VERSION      release tag to install, for example crewai-v0.1.0 (default: newest crewai-v* release)
@@ -19,17 +21,12 @@ function Install-Crewai {
     if ($arch -ne 'AMD64') { throw "crewai has no Windows build for $arch yet. Only 64-bit Intel/AMD (x64) is supported." }
     $file = 'crewai-windows-x64.exe'
 
+    # aimeet.dev/download/... forwards to the release files on GitHub ($repo); "latest" is the newest release.
     $base = $env:CREWAI_BASE_URL
     if (-not $base) {
         $tag = $env:CREWAI_VERSION
-        if (-not $tag) {
-            Write-Host 'Looking up the latest crewai release...'
-            $releases = Invoke-RestMethod -UseBasicParsing -Uri "https://api.github.com/repos/$repo/releases?per_page=30" -Headers @{ 'User-Agent' = 'crewai-installer' }
-            $latest = $releases | Where-Object { $_.tag_name -like 'crewai-v*' -and -not $_.draft -and -not $_.prerelease } | Select-Object -First 1
-            if (-not $latest) { throw "No crewai release was found at https://github.com/$repo/releases yet." }
-            $tag = $latest.tag_name
-        }
-        $base = "https://github.com/$repo/releases/download/$tag"
+        if (-not $tag) { $tag = 'latest' }
+        $base = "https://aimeet.dev/download/$tag"
     }
     $base = $base.TrimEnd('/')
 
@@ -37,8 +34,12 @@ function Install-Crewai {
     New-Item -ItemType Directory -Path $tmp | Out-Null
     try {
         Write-Host "Downloading $file ..."
-        Invoke-WebRequest -UseBasicParsing -Uri "$base/$file" -OutFile (Join-Path $tmp $file)
-        Invoke-WebRequest -UseBasicParsing -Uri "$base/SHA256SUMS" -OutFile (Join-Path $tmp 'SHA256SUMS')
+        try {
+            Invoke-WebRequest -UseBasicParsing -Uri "$base/$file" -OutFile (Join-Path $tmp $file)
+            Invoke-WebRequest -UseBasicParsing -Uri "$base/SHA256SUMS" -OutFile (Join-Path $tmp 'SHA256SUMS')
+        } catch {
+            throw "Could not download $base/$file ($($_.Exception.Message)). Releases: https://github.com/$repo/releases"
+        }
 
         $line = Get-Content (Join-Path $tmp 'SHA256SUMS') | Where-Object { $_ -match ([regex]::Escape($file) + '\s*$') } | Select-Object -First 1
         if (-not $line) { throw "SHA256SUMS has no entry for $file." }

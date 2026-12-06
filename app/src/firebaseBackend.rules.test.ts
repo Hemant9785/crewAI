@@ -210,6 +210,14 @@ describe('firestore rules: plans, seats and question counts', () => {
     expect(await denied(setDoc(doc(db(boss), 'billingEvents', 'evt_1'), { type: 'x' }))).toBe('denied');
   });
 
+  it('keeps browser sign-in codes and crewai sessions away from every client', async () => {
+    const boss = await connect();
+    for (const coll of ['cliLogins', 'cliSessions']) {
+      expect(await denied(getDoc(doc(db(boss), coll, 'a'.repeat(64))))).toBe('denied');
+      expect(await denied(setDoc(doc(db(boss), coll, 'a'.repeat(64)), { uid: boss.uid, challenge: 'x', expiresAt: 9e15, lastUsedAt: 9e15 }))).toBe('denied');
+    }
+  });
+
   it('moves the owned-team count only with a real team creation or closing', async () => {
     const boss = await connect();
     const ann = await connect();
@@ -324,18 +332,19 @@ describe('billing service calls', () => {
     }) as unknown as typeof fetch;
     const boss = await signIn(fake, 'https://billing.example.test');
     const team = await boss.createTeam('Acme', 'Boss');
-    expect(await boss.billing(team.id, { kind: 'upgrade', plan: 'pro' })).toEqual({ url: 'https://pay.example.test/?_ptxn=txn_1', message: 'Link ready.' });
-    expect(seen[0]).toMatchObject({ url: 'https://billing.example.test/api/billing/checkout', body: { teamId: team.id, plan: 'pro' } });
-    expect(seen[0]!.auth).toMatch(/^Bearer \S{20,}/);
+    // Starting a plan happens on the website, signed in there: crewai only builds the link, without a request.
+    expect(await boss.billing(team.id, { kind: 'upgrade', plan: 'pro' })).toEqual({ url: `https://aimeet.dev/checkout?plan=pro&team=${team.id}`, message: 'Checkout page ready.' });
+    expect(seen).toEqual([]);
     reply = { status: 200, body: { url: 'javascript:alert(1)', message: 'x' } };
     expect((await boss.billing(team.id, { kind: 'manage' })).url).toBeUndefined();
-    expect(seen[1]!.url).toBe('https://billing.example.test/api/billing/portal');
+    expect(seen[0]!.auth).toMatch(/^Bearer \S{20,}/);
+    expect(seen[0]!.url).toBe('https://billing.example.test/api/billing/portal');
     reply = { status: 403, body: { error: 'not-manager', message: 'Only a manager can put a team on a plan.' } };
     expect(await code(boss.billing(team.id, { kind: 'add' }))).toBe('permission-denied');
-    expect(seen[2]).toMatchObject({ url: 'https://billing.example.test/api/billing/add', body: { teamId: team.id } });
+    expect(seen[1]).toMatchObject({ url: 'https://billing.example.test/api/billing/add', body: { teamId: team.id } });
     reply = { status: 200, body: { message: 'Switching.' } };
     expect(await boss.billing(team.id, { kind: 'change', plan: 'starter' })).toEqual({ url: undefined, message: 'Switching.' });
-    expect(seen[3]).toMatchObject({ url: 'https://billing.example.test/api/billing/change', body: { teamId: team.id, plan: 'starter' } });
+    expect(seen[2]).toMatchObject({ url: 'https://billing.example.test/api/billing/change', body: { teamId: team.id, plan: 'starter' } });
     reply = { status: 404, body: { message: 'This team is not on your plan.' } };
     expect(await code(boss.billing(team.id, { kind: 'remove' }))).toBe('not-found');
     reply = { status: 409, body: {} };
@@ -344,5 +353,21 @@ describe('billing service calls', () => {
     expect(await code(offline.billing(team.id, { kind: 'manage' }))).toBe('unavailable');
     const noService = await signIn(fake);
     expect(await code(noService.billing(team.id, { kind: 'manage' }))).toBe('unavailable');
+  });
+
+  it('signs in with a custom token from the browser sign-in (the emulator accepts unsigned tokens)', async () => {
+    const uid = `web-${randomBytes(6).toString('hex')}`;
+    const part = (o: object) => Buffer.from(JSON.stringify(o)).toString('base64url');
+    const now = Math.floor(Date.now() / 1000);
+    const token = `${part({ alg: 'none', typ: 'JWT' })}.${part({
+      iss: 'svc@demo-crewai.iam.gserviceaccount.com', sub: 'svc@demo-crewai.iam.gserviceaccount.com', uid, iat: now, exp: now + 3600,
+      aud: 'https://identitytoolkit.googleapis.com/google.identity.identitytoolkit.v1.IdentityToolkit',
+    })}.`;
+    const b = await FirebaseBackend.connect(settings(fetch), { customToken: token });
+    opened.push(b);
+    expect(b.uid).toBe(uid);
+    const team = await b.createTeam('Web', 'Web');
+    expect((await b.listMyTeams()).map((t) => t.team.id)).toContain(team.id);
+    await expect(FirebaseBackend.connect(settings(fetch), { customToken: 'not-a-token' })).rejects.toMatchObject({ code: 'permission-denied' });
   });
 });

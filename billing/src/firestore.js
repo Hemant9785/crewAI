@@ -19,6 +19,60 @@ export function adminApp(env = process.env) {
 /** @param {import('firebase-admin/app').App} app */
 export const tokenVerifier = (app) => async (/** @type {string} */ idToken) => (await getAuth(app).verifyIdToken(idToken)).uid;
 
+/** @param {import('firebase-admin/app').App} app */
+export const tokenMinter = (app) => (/** @type {string} */ uid) => getAuth(app).createCustomToken(uid);
+
+/** @param {import('firebase-admin/app').App} app */
+export const userLookup = (app) => async (/** @type {string} */ uid) => {
+  try {
+    const u = await getAuth(app).getUser(uid);
+    return { email: u.email ?? '', name: u.displayName ?? '', disabled: u.disabled };
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * Sign-in codes and crewai sessions, stored by hash only. No client can read or write these (Firestore rules deny
+ * everything not listed), only this service.
+ * @param {import('firebase-admin/app').App} app @returns {import('./auth.js').AuthStore}
+ */
+export function authStore(app) {
+  const db = getFirestore(app);
+  const login = (/** @type {string} */ h) => db.doc(`cliLogins/${h}`);
+  const session = (/** @type {string} */ h) => db.doc(`cliSessions/${h}`);
+  return {
+    async saveLogin(h, r) {
+      await login(h).create(r);
+    },
+    async takeLogin(h) {
+      return db.runTransaction(async (tx) => {
+        const s = await tx.get(login(h));
+        if (!s.exists) return null;
+        tx.delete(login(h));
+        return /** @type {import('./auth.js').LoginRecord} */ (s.data());
+      });
+    },
+    async saveSession(h, r) {
+      await session(h).create(r);
+    },
+    async session(h) {
+      const s = await session(h).get();
+      return s.exists ? /** @type {import('./auth.js').SessionRecord} */ (s.data()) : null;
+    },
+    async touchSession(h, at) {
+      await session(h).update({ lastUsedAt: at });
+    },
+    async deleteSession(h) {
+      await session(h).delete();
+    },
+    async sessionsOf(uid) {
+      const s = await db.collection('cliSessions').where('uid', '==', uid).limit(50).get();
+      return s.docs.map((x) => ({ hash: x.id, rec: /** @type {import('./auth.js').SessionRecord} */ (x.data()) }));
+    },
+  };
+}
+
 /** @param {import('firebase-admin/app').App} app @returns {import('./service.js').Store} */
 export function firestoreStore(app) {
   const db = getFirestore(app);
@@ -27,7 +81,19 @@ export function firestoreStore(app) {
       const s = await db.doc(`teams/${teamId}`).get();
       if (!s.exists) return null;
       const d = s.data() ?? {};
-      return { open: !('closedAt' in d), memberCount: typeof d.memberCount === 'number' ? d.memberCount : 0 };
+      return { open: !('closedAt' in d), memberCount: typeof d.memberCount === 'number' ? d.memberCount : 0, name: typeof d.name === 'string' ? d.name : '' };
+    },
+    async usage(teamId, month) {
+      const s = await db.doc(`teams/${teamId}/usage/${month}`).get();
+      return s.exists ? Number(s.get('questions') ?? 0) : 0;
+    },
+    async ownedCount(uid) {
+      const s = await db.doc(`owned/${uid}`).get();
+      return s.exists ? Number(s.get('teams') ?? 0) : 0;
+    },
+    async myTeams(uid) {
+      const s = await db.collection(`users/${uid}/teams`).orderBy('addedAt', 'desc').limit(50).get();
+      return s.docs.map((x) => x.id);
     },
     async member(teamId, uid) {
       const s = await db.doc(`teams/${teamId}/members/${uid}`).get();

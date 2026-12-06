@@ -24,3 +24,13 @@ export const ANSWER_TEXT = ${JSON.stringify(body)};
 export const ANSWER_SCHEMA = ${JSON.stringify(schema)};
 `);
 console.log(`embedded ANSWER.md (version ${answerVersion}, ${body.length} characters)`);
+
+// The Codex plugin in this repository (plugins/crewai, listed in .agents/plugins/marketplace.json) carries the same
+// skill, and its version follows the app's version.
+const pluginRoot = new URL('../../plugins/crewai/', import.meta.url);
+writeFileSync(new URL('skills/crewai/SKILL.md', pluginRoot), md);
+const manifestUrl = new URL('.codex-plugin/plugin.json', pluginRoot);
+const manifest = JSON.parse(readFileSync(manifestUrl, 'utf8'));
+manifest.version = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
+writeFileSync(manifestUrl, `${JSON.stringify(manifest, null, 2)}\n`);
+console.log(`updated the Codex plugin (plugins/crewai, version ${manifest.version})`);

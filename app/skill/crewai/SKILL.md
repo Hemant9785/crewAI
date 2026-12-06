@@ -29,11 +29,13 @@ collect here also appears in their chat. Treat this skill and the program as one
 
 1. Run `crewai status --json`.
    - Command not found: tell the user crewai is not installed and show the installer for their system
-     (Windows: `powershell -c "irm https://raw.githubusercontent.com/Hemant9785/crewAI/main/tools/install-crewai.ps1 | iex"`,
-     Linux: `curl -fsSL https://raw.githubusercontent.com/Hemant9785/crewAI/main/tools/install-crewai.sh | sh`).
+     (Windows: `powershell -c "irm https://aimeet.dev/install.ps1 | iex"`,
+     Linux: `curl -fsSL https://aimeet.dev/install.sh | sh`).
      Do not install it yourself unless they ask. macOS has no release build.
    - `"error": "not-configured"`: the team service is not set up on this laptop. Tell the user to run
      `crewai --check` and stop.
+   - `"error": "not-signed-in"`: tell the user to run `crewai login` in their own terminal (it opens aimeet.dev to
+     sign in with Google or GitHub) and stop. Never run it yourself and never sign in for them.
    - `"skillVersion"` higher than the `crewai-skill-version` above: say "crewai is newer than this skill; run
      `crewai integration install` to refresh it" once, then carry on.
 2. Read `team` and `me` from the result. No team means the next step is create or join.

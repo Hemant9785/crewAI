@@ -67,4 +67,6 @@ export interface EngineDeps {
    * question the person approved, after claiming the responder lock with `claimResponder()`.
    */
   headless?: boolean;
+  /** Opens a checkout or billing page the person asked for with /plan upgrade or /plan manage. Absent in tests. */
+  openLink?: (url: string) => boolean;
 }

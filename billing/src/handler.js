@@ -1,19 +1,27 @@
 // @ts-check
 // Wraps a service action as a Vercel Function (Web Request → Response). Logs carry codes, never tokens or bodies.
+import { createAuthService } from './auth.js';
 import { loadConfig } from './config.js';
-import { adminApp, firestoreStore, tokenVerifier } from './firestore.js';
+import { adminApp, authStore, firestoreStore, tokenMinter, tokenVerifier, userLookup } from './firestore.js';
 import { paddleClient, ProviderError } from './paddle.js';
 import { createService, HttpError } from './service.js';
 
-/** @type {ReturnType<typeof createService> | null} */
-let service = null;
+/** @typedef {ReturnType<typeof createService> & ReturnType<typeof createAuthService>} Services */
+
+/** @type {Services | null} */
+let services = null;
+/** @returns {Services} */
 function get() {
-  if (!service) {
+  if (!services) {
     const cfg = loadConfig();
     const app = adminApp();
-    service = createService({ cfg, store: firestoreStore(app), paddle: paddleClient(cfg), verifyToken: tokenVerifier(app) });
+    const verifyToken = tokenVerifier(app);
+    services = {
+      ...createService({ cfg, store: firestoreStore(app), paddle: paddleClient(cfg), verifyToken }),
+      ...createAuthService({ store: authStore(app), verifyToken, mintToken: tokenMinter(app), user: userLookup(app) }),
+    };
   }
-  return service;
+  return services;
 }
 
 /** @param {unknown} data @param {number} status */
@@ -21,13 +29,15 @@ const json = (data, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
 
 /**
- * @param {'checkout' | 'portal' | 'add' | 'remove' | 'change' | 'webhook'} action
- * @param {() => ReturnType<typeof createService>} [make]  for tests
+ * @param {keyof Services} action
+ * @param {() => Partial<Services>} [make]  for tests
  */
 export function handle(action, make = get) {
   return async (/** @type {Request} */ req) => {
     try {
-      return json(await make()[action](req));
+      const fn = make()[action];
+      if (!fn) throw new HttpError(404, 'not-found', 'Not found.');
+      return json(await /** @type {(r: Request) => Promise<unknown>} */ (fn)(req));
     } catch (e) {
       if (e instanceof HttpError) {
         if (action === 'webhook') console.warn(`billing webhook refused: ${e.code}`);

@@ -1,10 +1,10 @@
 // `/plan` in the chat window and `crewai plan` on the command line: see the team's plan, or (managers) get a link to
-// start a plan, put teams on it or take them off, switch plans, or manage billing. Links are shown, never opened,
-// and nobody pays on anyone's behalf.
+// start a plan, put teams on it or take them off, switch plans, or manage billing. Links are shown; the chat window
+// opens the one the person asked for (/plan upgrade, /plan manage). Nobody pays on anyone's behalf.
 import type { PlanRequest } from './commands.js';
 import { OpsError, type TeamView } from './ops.js';
 import { planLines } from './plans.js';
-import type { BillingAction, PlanInfo } from './types.js';
+import { PLAN_LIMITS, type BillingAction, type PlanInfo } from './types.js';
 
 export interface PlanResult {
   text: string;
@@ -28,8 +28,9 @@ export async function runPlan(view: Pick<TeamView, 'backend' | 'teamId' | 'me'>,
   if (req.sub === 'upgrade') {
     const plan = req.plan ?? 'starter';
     action = { kind: 'upgrade', plan };
-    intro = `${plan === 'pro' ? 'Pro (5 teams' : 'Starter (1 team'}, up to 10 members each, unlimited questions), monthly. ` +
-      'Open this link in your browser to see the price with tax and pay by card, UPI, PayPal or another local method:';
+    const l = PLAN_LIMITS[plan];
+    intro = `${plan === 'pro' ? 'Pro' : 'Starter'} (${l.teams} team${l.teams === 1 ? '' : 's'}, up to ${l.members} members each, unlimited questions), monthly. ` +
+      'Sign in on this page with the same Google or GitHub account you use in crewai, see the price with tax, and pay by card, UPI, PayPal or another local method:';
   } else if (req.sub === 'manage') {
     action = { kind: 'manage' };
     intro = 'Open this link to see invoices, change the payment method or cancel:';
@@ -41,8 +42,8 @@ export async function runPlan(view: Pick<TeamView, 'backend' | 'teamId' | 'me'>,
   const res = await backend.billing(teamId, action);
   if (!res.url) return { text: res.message, info };
   const after = req.sub === 'upgrade'
-    ? `${res.message.includes('free') ? '\nThe first month is free; you are charged after it unless you cancel with /plan manage.' : ''}` +
+    ? '\nIf this is your first plan, the first month is free; you are charged after it unless you cancel with /plan manage.' +
       '\nThe plan starts here once the payment method is confirmed (usually within a minute). Check with /plan.'
-    : '\nThe link works for a short time. crewai does not open links itself.';
+    : '\nThe link works for a short time.';
   return { text: `${intro}\n${res.url}${after}`, info, url: res.url };
 }

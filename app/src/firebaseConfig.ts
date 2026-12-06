@@ -12,9 +12,13 @@ export interface FirebaseSettings {
   emulator?: { firestore: string; auth: string };
   /** The billing service for paid plans (https; http only for localhost while developing). Public, not a secret. */
   billingUrl?: string;
+  /** The website where people sign in (crewai login) and pay. Defaults to https://aimeet.dev. */
+  siteUrl?: string;
   /** Tests only: replaces fetch for billing calls. */
   fetch?: typeof fetch;
 }
+
+export const DEFAULT_SITE_URL = 'https://aimeet.dev';
 
 /** A billing service address the app will call, or undefined. Trailing slashes are dropped. */
 export function cleanBillingUrl(v: string | undefined): string | undefined {
@@ -55,6 +59,7 @@ export function loadFirebaseSettings(home: string, env: NodeJS.ProcessEnv = proc
     appId: env.CREWAI_FIREBASE_APP_ID ?? file.appId ?? embedded.appId,
     emulator,
     billingUrl: cleanBillingUrl(env.CREWAI_BILLING_URL ?? file.billingUrl ?? embedded.billingUrl),
+    siteUrl: cleanBillingUrl(env.CREWAI_SITE_URL ?? file.siteUrl ?? embedded.siteUrl) ?? DEFAULT_SITE_URL,
   };
 }
 
