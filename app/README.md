@@ -69,7 +69,7 @@ Codex can also install it as a plugin from this repository's marketplace (`.agen
 plugin in `plugins/crewai`, kept in sync by `npm run skill:embed`):
 
 ```
-codex plugin marketplace add Hemant9785/crewAI
+codex plugin marketplace add https://aimeet.dev/codex.git
 codex plugin add crewai@aimeet
 ```
 
