@@ -166,10 +166,13 @@ export function accountFromSubscription(cfg, sub, eventAt) {
 }
 
 /**
- * The account after an event, or null to ignore it. Teams carry over; the first event adds the team that paid.
- * @param {Account | null} existing @param {Account} next @param {string} teamId @returns {Account | null}
+ * The account after an event, or null to ignore it. Teams carry over; the first event adds the team that paid, or,
+ * when checkout named no team, the teams the buyer manages (`auto`, up to the plan's limit), so a plan never starts
+ * out covering nothing.
+ * @param {Account | null} existing @param {Account} next @param {string} teamId @param {string[]} [auto]
+ * @returns {Account | null}
  */
-export function decide(existing, next, teamId) {
+export function decide(existing, next, teamId, auto = []) {
   if (existing) {
     if (existing.subscriptionId === next.subscriptionId) {
       if (next.eventAt < (existing.eventAt ?? 0)) return null;
@@ -182,6 +185,8 @@ export function decide(existing, next, teamId) {
   }
   const teams = [...(existing?.teams ?? [])];
   if (teams.length === 0 && teamId) teams.push(teamId);
+  const fresh = !existing || existing.subscriptionId !== next.subscriptionId;
+  if (teams.length === 0 && fresh && isPaid(next)) teams.push(...auto.slice(0, next.teamsLimit));
   return { ...next, teams };
 }
 
@@ -225,6 +230,24 @@ export function createService(d) {
     if (team.memberCount > limit) {
       throw new HttpError(409, 'too-many-members', `This team has ${team.memberCount} members; plans cover up to ${limit} per team. For bigger teams, ask about Enterprise.`);
     }
+  }
+
+  /**
+   * Teams a new plan can cover when checkout named none: open teams this person manages that fit the plan and are not
+   * paid for by someone else, newest first, up to the plan's limit. Looked up only for a subscription the account
+   * does not have yet, and only when the account covers no team.
+   * @param {string} uid @param {Account} next @returns {Promise<string[]>}
+   */
+  async function coverable(uid, next) {
+    if (!isPaid(next)) return [];
+    const existing = await d.store.account(uid);
+    if (existing && (existing.subscriptionId === next.subscriptionId || existing.teams.length)) return [];
+    const ids = (await d.store.myTeams(uid)).slice(0, 50);
+    const ok = await Promise.all(ids.map(async (id) => {
+      const [team, member, bill] = await Promise.all([d.store.team(id), d.store.member(id, uid), d.store.billing(id)]);
+      return !!team && team.open && member?.role === 'manager' && team.memberCount <= next.membersPerTeam && ownedOrFree(bill, uid);
+    }));
+    return ids.filter((_, i) => ok[i]).slice(0, next.teamsLimit);
   }
 
   /** @param {Account} a */
@@ -388,8 +411,9 @@ export function createService(d) {
       const found = accountFromSubscription(d.cfg, evt.data, Number.isFinite(at) ? at : now());
       if (!found) return { result: 'ignored', type };
       const teamId = found.teamId && (await d.store.team(found.teamId)) ? found.teamId : '';
-      const result = await d.store.transact({ uid: found.uid, teams: teamId ? [teamId] : [], eventId: id, type }, (s) => {
-        const next = decide(s.account, found.account, teamId);
+      const auto = teamId ? [] : await coverable(found.uid, found.account);
+      const result = await d.store.transact({ uid: found.uid, teams: teamId ? [teamId] : auto, eventId: id, type }, (s) => {
+        const next = decide(s.account, found.account, teamId, auto);
         return next ? fanOut(s, next, found.uid) : null;
       });
       return { result, type };

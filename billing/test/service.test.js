@@ -234,8 +234,49 @@ describe('webhook', () => {
     expect((await w.svc.webhook(event('e4', 'subscription.created', sub({ custom_data: null })))).result).toBe('ignored');
     expect(w.accounts.size).toBe(0);
     expect((await w.svc.webhook(event('e5', 'subscription.created', sub({ custom_data: { uid: 'boss', teamId: 'nobody' } })))).result).toBe('applied');
+    expect(w.accounts.get('boss').teams).not.toContain('nobody');
+    expect(w.billing.has('nobody')).toBe(false);
+  });
+
+  it('covers the teams the buyer manages when checkout named none, up to the plan and only teams that fit', async () => {
+    const w = world();
+    // Pro (5 teams of 10): team1, team2 and team3; not "big" (11 members), not the closed team, not one Boss only joined.
+    await w.svc.webhook(event('evt_1', 'subscription.created', sub({ custom_data: { uid: 'boss', teamId: '', plan: 'pro' } })));
+    expect(w.accounts.get('boss').teams).toEqual(['team1', 'team2', 'team3']);
+    for (const t of ['team1', 'team2', 'team3']) expect(w.billing.get(t)).toMatchObject({ plan: 'pro', ownerUid: 'boss', seats: 10 });
+    expect(w.billing.has('big')).toBe(false);
+    expect(w.billing.has('closed1')).toBe(false);
+    // The second event for the same subscription keeps the same teams.
+    await w.svc.webhook(event('evt_2', 'subscription.updated', sub({ status: 'active', custom_data: { uid: 'boss', teamId: '' } }), '2026-12-01T09:59:30Z'));
+    expect(w.accounts.get('boss').teams).toEqual(['team1', 'team2', 'team3']);
+  });
+
+  it('a Starter plan bought without a team covers one; a member-only team or a team on another plan is never taken', async () => {
+    const w = world();
+    w.billing.set('team3', { plan: 'pro', status: 'active', seats: 10, ownerUid: 'someone', provider: 'paddle' });
+    await w.svc.webhook(event('evt_1', 'subscription.created', sub({ custom_data: { uid: 'ann', teamId: '' }, items: [{ price: { id: 'pri_s_trial' }, quantity: 1 }] })));
+    // Ann manages only team3, which someone else pays for; she is a member (not manager) of team1.
+    expect(w.accounts.get('ann').teams).toEqual([]);
+    expect(w.billing.get('team3').ownerUid).toBe('someone');
+    const v = world();
+    await v.svc.webhook(event('evt_1', 'subscription.created', sub({ custom_data: { uid: 'boss' }, items: [{ price: { id: 'pri_s_trial' }, quantity: 1 }] })));
+    expect(v.accounts.get('boss').teams).toEqual(['team1']);
+    expect(v.billing.get('team1').plan).toBe('starter');
+    expect(v.billing.has('team2')).toBe(false);
+  });
+
+  it('never puts back teams the person took off, and adds none for a subscription that is not paid', async () => {
+    const w = world();
+    await w.svc.webhook(event('evt_1', 'subscription.created', sub({ custom_data: { uid: 'boss', teamId: '' } })));
+    for (const t of ['team1', 'team2', 'team3']) await w.svc.remove(req({ teamId: t }));
+    expect(w.accounts.get('boss').teams).toEqual([]);
+    await w.svc.webhook(event('evt_2', 'subscription.updated', sub({ status: 'active', custom_data: { uid: 'boss', teamId: '' } }), '2026-12-01T09:59:30Z'));
     expect(w.accounts.get('boss').teams).toEqual([]);
     expect(w.billing.size).toBe(0);
+    const v = world();
+    await v.svc.webhook(event('evt_1', 'subscription.created', sub({ status: 'paused', custom_data: { uid: 'boss', teamId: '' } })));
+    expect(v.accounts.get('boss').teams).toEqual([]);
+    expect(v.billing.size).toBe(0);
   });
 
   it('never lets an old subscription ending, or checkout, replace a paid invoice plan or another live subscription', () => {
