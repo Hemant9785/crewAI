@@ -130,7 +130,6 @@ describe('staying signed in', () => {
     store.saveSignIn({ session: SESSION, uid: 'u1', email: 'one@example.com', name: '', savedAt: 1 });
     await expect(connectSignedIn(cfg, store)).rejects.toBeInstanceOf(OpsError);
     expect(store.savedSignIn()?.session).toBe(SESSION);
-    await expect(connectSignedIn({ apiKey: 'k', projectId: 'p' }, store)).rejects.toMatchObject({ code: 'not-configured' });
   });
 
   it('ignores a damaged or foreign session file', () => {
@@ -158,5 +157,14 @@ describe('staying signed in', () => {
     expect(store.settings().teamId).toBe('t2');
     expect(store.useAccount('u2')).toBe(true);
     expect(store.settings().teamId).toBe('');
+  });
+});
+
+describe('where crewai signs in', async () => {
+  const { authUrlOf } = await import('./signIn.js');
+  it('uses the billing service, or the website when a build has none', () => {
+    expect(authUrlOf({ billingUrl: 'https://billing.example', siteUrl: 'https://aimeet.dev' })).toBe('https://billing.example');
+    expect(authUrlOf({ billingUrl: undefined, siteUrl: 'https://site.example' })).toBe('https://site.example');
+    expect(authUrlOf({ billingUrl: '', siteUrl: undefined })).toBe('https://aimeet.dev');
   });
 });

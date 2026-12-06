@@ -11,9 +11,12 @@ export type Interactive = Pick<BrowserLoginOptions, 'say' | 'ask' | 'open' | 'li
 
 export const NOT_SIGNED_IN = 'Not signed in. Run crewai login in a terminal (it opens aimeet.dev to sign in with Google or GitHub).';
 
-function authUrlOf(cfg: FirebaseSettings): string {
-  if (!cfg.billingUrl) throw new OpsError('not-configured', 'This build of crewai has no sign-in service configured.');
-  return cfg.billingUrl;
+/**
+ * Where sign-in is answered: the billing service, or the website when a build has no billing address (aimeet.dev
+ * forwards /api/auth/* to the same service), so a build is never left unable to sign in.
+ */
+export function authUrlOf(cfg: Pick<FirebaseSettings, 'billingUrl' | 'siteUrl'>): string {
+  return cfg.billingUrl || cfg.siteUrl || DEFAULT_SITE_URL;
 }
 
 /** Runs the browser sign-in and saves the session. Ends a session this laptop had before. */
