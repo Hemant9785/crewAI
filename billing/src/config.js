@@ -20,7 +20,9 @@ export const PLANS = /** @type {PaidPlan[]} */ (Object.keys(PLAN_LIMITS));
  * @property {string} paddleApi
  * @property {string} paddleKey
  * @property {string} webhookSecret
- * @property {Record<string, string>} prices  `${plan}` (with the free first month) and `${plan}:notrial` → Paddle price id
+ * @property {Record<string, string>} prices  `${plan}` (with the free first month) and `${plan}:notrial` → the Paddle price sold
+ * @property {Record<string, PaidPlan>} known  every Paddle price id this service recognises → its plan, including retired
+ *   prices that existing subscriptions may still be on
  */
 
 /** @param {Record<string, string | undefined>} env @returns {Config} */
@@ -28,11 +30,17 @@ export function loadConfig(env = process.env) {
   const sandbox = (env.PADDLE_ENV ?? 'sandbox').trim() !== 'production';
   /** @type {Record<string, string>} */
   const prices = {};
+  /** @type {Record<string, PaidPlan>} */
+  const known = {};
+  // Each setting is a comma-separated list: the first price is sold, the rest are older prices still recognised, so
+  // a subscription on a retired price keeps working after a price change.
+  const ids = (/** @type {string} */ name) => (env[name] ?? '').split(',').map((x) => x.trim()).filter(Boolean);
   for (const plan of PLANS) {
-    const trial = (env[`PADDLE_PRICE_${plan.toUpperCase()}`] ?? '').trim();
-    const plain = (env[`PADDLE_PRICE_${plan.toUpperCase()}_NOTRIAL`] ?? '').trim();
-    if (trial) prices[plan] = trial;
-    if (plain) prices[`${plan}:notrial`] = plain;
+    const trial = ids(`PADDLE_PRICE_${plan.toUpperCase()}`);
+    const plain = ids(`PADDLE_PRICE_${plan.toUpperCase()}_NOTRIAL`);
+    if (trial[0]) prices[plan] = trial[0];
+    if (plain[0]) prices[`${plan}:notrial`] = plain[0];
+    for (const id of [...trial, ...plain]) known[id] = plan;
   }
   return {
     sandbox,
@@ -40,6 +48,7 @@ export function loadConfig(env = process.env) {
     paddleKey: (env.PADDLE_API_KEY ?? '').trim(),
     webhookSecret: (env.PADDLE_WEBHOOK_SECRET ?? '').trim(),
     prices,
+    known,
   };
 }
 
@@ -53,9 +62,6 @@ export function priceFor(cfg, plan, hadTrial) {
 
 /** @param {Config} cfg @param {string} priceId @returns {PaidPlan | null} */
 export function planForPrice(cfg, priceId) {
-  if (!priceId) return null;
-  for (const [key, id] of Object.entries(cfg.prices)) {
-    if (id === priceId) return /** @type {PaidPlan} */ (key.split(':')[0]);
-  }
-  return null;
+  if (!priceId || !Object.hasOwn(cfg.known, priceId)) return null;
+  return cfg.known[priceId] ?? null;
 }

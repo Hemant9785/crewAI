@@ -1,6 +1,6 @@
 // @ts-check
 import { describe, expect, it } from 'vitest';
-import { loadConfig, priceFor } from '../src/config.js';
+import { loadConfig, planForPrice, priceFor } from '../src/config.js';
 import { handle } from '../src/handler.js';
 import { signForTest, verifySignature } from '../src/paddle.js';
 import { createService, decide } from '../src/service.js';
@@ -105,6 +105,15 @@ describe('config', () => {
     expect(priceFor(cfg, 'starter', false)).toBe('pri_s_trial');
     expect(priceFor(cfg, 'starter', true)).toBe('pri_s');
     expect(priceFor(loadConfig({ PADDLE_PRICE_PRO: 'pri_p_trial' }), 'pro', true)).toBe('');
+  });
+
+  it('sells the first price in a list and still recognises the older ones', () => {
+    const c = loadConfig({ PADDLE_PRICE_STARTER: ' pri_s2_trial , pri_s_trial', PADDLE_PRICE_STARTER_NOTRIAL: 'pri_s2,pri_s,', PADDLE_PRICE_PRO: 'pri_p2_trial' });
+    expect(priceFor(c, 'starter', false)).toBe('pri_s2_trial');
+    expect(priceFor(c, 'starter', true)).toBe('pri_s2');
+    for (const id of ['pri_s2_trial', 'pri_s_trial', 'pri_s2', 'pri_s']) expect(planForPrice(c, id)).toBe('starter');
+    expect(planForPrice(c, 'pri_p2_trial')).toBe('pro');
+    for (const id of ['', 'pri_other', 'constructor', '__proto__', 'toString']) expect(planForPrice(c, id)).toBeNull();
   });
 });
 
