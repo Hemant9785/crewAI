@@ -1,11 +1,13 @@
 // The plan limits are written in four places: this app (src/types.ts), the Firestore rules that enforce them, the
 // billing service that sells them and the website that advertises them. This test fails when any of them differ.
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { FREE_PLAN, PLAN_LIMITS, ownedTeamLimit, questionLimit, memberLimit, usageMonth } from './types.js';
 
 const root = new URL('../../', import.meta.url);
 const rules = readFileSync(new URL('app/firestore.rules', root), 'utf8');
+// The website source is kept out of this repository, so CI checks it only where it is present (the owner's laptop).
+const siteConfig = new URL('website/src/config.mjs', root);
 
 describe('plan limits agree across the app, the rules, billing and the website', () => {
   it('billing sells the same plans with the same limits', async () => {
@@ -15,8 +17,8 @@ describe('plan limits agree across the app, the rules, billing and the website',
     expect(billingService.FREE).toEqual({ members: FREE_PLAN.members, questions: FREE_PLAN.questionsPerMonth });
   });
 
-  it('the website advertises the same limits', async () => {
-    const site = await import(new URL('website/src/config.mjs', root).href);
+  it.skipIf(!existsSync(siteConfig))('the website advertises the same limits', async () => {
+    const site = await import(siteConfig.href);
     for (const plan of ['starter', 'pro'] as const) {
       expect({ teams: site.BILLING.prices[plan].teams, members: site.BILLING.prices[plan].members }, plan).toEqual(PLAN_LIMITS[plan]);
     }

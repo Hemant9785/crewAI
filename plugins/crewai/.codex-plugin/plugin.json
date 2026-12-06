@@ -1,6 +1,6 @@
 {
   "name": "crewai",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "description": "Drive your AiMeet team from Codex: check your inbox, approve questions, assign tasks, ask a teammate's agent about their repository and catch up on what is new, through the crewai program on this computer.",
   "author": {
     "name": "AiMeet",
